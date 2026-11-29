@@ -20,12 +20,13 @@ function font(size, bold) {
     return `${bold ? 'bold ' : ''}${size}px ${STACK}`;
 }
 
-// Kart ölçüleri (büyütülmüş)
-const W = 760, H = 360;
+// Kart ölçüleri
+const W = 920, H = 440;
 const GREEN = '#2BDB74';   // yeşil kareler (emojiler aynı kalır)
 const PURPLE = '#A855F7';  // alt satır yazısı mor
 const GRAY = '#8E8E98';
 const LINE = '#232329';
+const PAD = 44; // dış boşluk
 
 function roundPath(ctx, x, y, w, h, r) {
     ctx.beginPath();
@@ -39,16 +40,16 @@ function roundPath(ctx, x, y, w, h, r) {
 
 function greenSquare(ctx, x, y, size) {
     ctx.fillStyle = GREEN;
-    roundPath(ctx, x, y, size, size, 3);
+    roundPath(ctx, x, y, size, size, 4);
     ctx.fill();
 }
 
 function folderIcon(ctx, x, y) {
     // küçük klasör ikonu: üst sekme + gövde
     ctx.fillStyle = GRAY;
-    roundPath(ctx, x, y + 3, 7, 5, 1.5);
+    roundPath(ctx, x, y + 4, 8, 6, 2);
     ctx.fill();
-    roundPath(ctx, x, y + 6, 24, 17, 3);
+    roundPath(ctx, x, y + 8, 28, 20, 4);
     ctx.fill();
 }
 
@@ -70,17 +71,15 @@ async function buildGirisKarti({ avatarURL, displayName, username, dateText, ser
 
     // arkaplan (şeffaf köşeler için önce tam doldur, sonra yuvarla)
     ctx.fillStyle = '#0C0C10';
-    roundPath(ctx, 1, 1, W - 2, H - 2, 26);
+    roundPath(ctx, 1, 1, W - 2, H - 2, 30);
     ctx.fill();
     ctx.strokeStyle = '#2A2A31';
     ctx.lineWidth = 2;
-    roundPath(ctx, 1, 1, W - 2, H - 2, 26);
+    roundPath(ctx, 1, 1, W - 2, H - 2, 30);
     ctx.stroke();
 
-    const PAD = 36; // dış boşluk
-
     // --- avatar ---
-    const avD = 104, avCX = PAD + avD / 2, avCY = 42 + avD / 2;
+    const avD = 128, avCX = PAD + avD / 2, avCY = 50 + avD / 2;
     try {
         const avatar = await loadImage(avatarURL);
         ctx.save();
@@ -93,67 +92,67 @@ async function buildGirisKarti({ avatarURL, displayName, username, dateText, ser
 
     // durum rozeti
     ctx.beginPath();
-    ctx.arc(avCX + 36, avCY + 36, 14, 0, Math.PI * 2);
+    ctx.arc(avCX + 44, avCY + 44, 17, 0, Math.PI * 2);
     ctx.fillStyle = '#0C0C10';
     ctx.fill();
     ctx.beginPath();
-    ctx.arc(avCX + 36, avCY + 36, 11, 0, Math.PI * 2);
+    ctx.arc(avCX + 44, avCY + 44, 13, 0, Math.PI * 2);
     ctx.fillStyle = dotColor || '#747F8D';
     ctx.fill();
 
     // --- isim / kullanıcı adı ---
     ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'left';
-    const nameX = PAD + avD + 26;
+    const nameX = PAD + avD + 30;
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = font(34, true);
-    ctx.fillText(displayName, nameX, 88, W - nameX - PAD);
+    ctx.font = font(40, true);
+    ctx.fillText(displayName, nameX, 105, W - nameX - PAD);
     ctx.fillStyle = GRAY;
-    ctx.font = font(20, false);
-    ctx.fillText('@' + username, nameX, 124, W - nameX - PAD);
+    ctx.font = font(24, false);
+    ctx.fillText('@' + username, nameX, 148, W - nameX - PAD);
 
     // --- ayırıcı 1 ---
     ctx.strokeStyle = LINE;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(PAD, 168);
-    ctx.lineTo(W - PAD, 168);
+    ctx.moveTo(PAD, 204);
+    ctx.lineTo(W - PAD, 204);
     ctx.stroke();
 
     // --- HOŞGELDİNİZ satırı (sol) + tarih (sağ) ---
-    greenSquare(ctx, PAD, 200, 17);
+    greenSquare(ctx, PAD, 246, 21);
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = font(21, true);
-    ctx.fillText('GXRKAN HOŞGELDİNİZ!', PAD + 26, 216);
+    ctx.font = font(26, true);
+    ctx.fillText('GXRKAN HOŞGELDİNİZ!', PAD + 32, 266);
 
     ctx.textAlign = 'right';
-    ctx.font = font(20, false);
+    ctx.font = font(24, false);
     const dateW = ctx.measureText(dateText).width;
     ctx.fillStyle = GRAY;
-    ctx.fillText(dateText, W - PAD, 216);
-    greenSquare(ctx, W - PAD - dateW - 24, 200, 17);
+    ctx.fillText(dateText, W - PAD, 266);
+    greenSquare(ctx, W - PAD - dateW - 30, 246, 21);
     ctx.textAlign = 'left';
 
     // --- ayırıcı 2 ---
     ctx.beginPath();
-    ctx.moveTo(PAD, 254);
-    ctx.lineTo(W - PAD, 254);
+    ctx.moveTo(PAD, 312);
+    ctx.lineTo(W - PAD, 312);
     ctx.stroke();
 
     // --- alt bilgi satırı ---
-    folderIcon(ctx, PAD, 288);
+    folderIcon(ctx, PAD, 356);
     ctx.fillStyle = GRAY;
-    ctx.font = font(20, false);
+    ctx.font = font(24, false);
     const srvW = ctx.measureText(serverName).width;
-    ctx.fillText(serverName, PAD + 34, 306, W - PAD * 2 - 250);
+    ctx.fillText(serverName, PAD + 42, 378, W - PAD * 2 - 300);
     ctx.fillStyle = PURPLE;
-    ctx.fillText(' • ' + statusText, PAD + 34 + srvW, 306);
+    ctx.fillText(' • ' + statusText, PAD + 42 + srvW, 378);
 
     // sağ alt marka — taşmayı önlemek için sağ kenara hizalı ve genişlikle sınırlı
     ctx.textAlign = 'right';
     ctx.fillStyle = PURPLE;
-    ctx.font = font(22, true);
-    ctx.fillText(brandText, W - PAD, 306, 200);
+    ctx.font = font(27, true);
+    ctx.fillText(brandText, W - PAD, 378, 240);
 
     return canvas.toBuffer('image/png');
 }
