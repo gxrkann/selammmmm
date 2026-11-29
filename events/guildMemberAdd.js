@@ -337,18 +337,52 @@ module.exports = {
         }
       }
 
-      // Karşılama mesajı (config.json > welcomeChannelId)
-      const welcomeChannelId = cfg.welcomeChannelId;
-      const welcomeCh = welcomeChannelId
-        ? (member.guild.channels.cache.get(welcomeChannelId) || await member.guild.channels.fetch(welcomeChannelId).catch(() => null))
+      // Karşılama kartı (/hosgeldin ile seçilen kanal)
+      const girisKanalId = logData['hosgeldin-kanal'];
+      const girisCh = girisKanalId
+        ? (member.guild.channels.cache.get(girisKanalId) || await member.guild.channels.fetch(girisKanalId).catch(() => null))
         : null;
 
-      if (welcomeCh?.isTextBased()) {
-        const welcomeEmbed = new EmbedBuilder()
-          .setAuthor({ name: `${cfg.footer.text} Bot System` })
-          .setDescription(`<@${member.id}>\n*Sunucumuza hoş geldin! Seninle birlikte ${member.guild.memberCount} kişiyiz.*`)
-          .setColor('#2B2D31');
-        await welcomeCh.send({ embeds: [welcomeEmbed] }).catch(console.error);
+      if (girisCh?.isTextBased()) {
+        const { buildGirisKarti } = require('../utils/girisKarti');
+
+        const st = getPresence(member)?.status;
+        const dotColor = st === 'online' ? '#3BA55D'
+          : st === 'idle' ? '#FAA81A'
+            : st === 'dnd' ? '#ED4245'
+              : '#747F8D';
+        const dateTR = new Date().toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' });
+
+        const kartBuffer = await buildGirisKarti({
+          avatarURL: member.user.displayAvatarURL({ forceStatic: true, extension: 'png', size: 256 }),
+          displayName: member.displayName || member.user.globalName || member.user.username,
+          username: member.user.username,
+          dateText: dateTR,
+          serverName: member.guild.name,
+          brandText: cfg.footer.text,
+          statusText: `${cfg.footer.text} Hoşgeldiniz`,
+          dotColor,
+        });
+        const kartEk = new AttachmentBuilder(kartBuffer, { name: 'hosgeldin.png' });
+
+        const kartEmbed = new EmbedBuilder()
+          .setColor('#2BDB74')
+          .setImage('attachment://hosgeldin.png');
+
+        // Bilgi butonları — Kurallar butonu YOK
+        const satir = new ActionRowBuilder().addComponents(
+          new ButtonBuilder().setCustomId('hg_kullanici').setEmoji('🌐').setLabel(`@${member.user.username}`).setStyle(ButtonStyle.Secondary).setDisabled(true),
+          new ButtonBuilder().setCustomId('hg_tarih').setEmoji('📅').setLabel(dateTR).setStyle(ButtonStyle.Secondary).setDisabled(true),
+          new ButtonBuilder().setCustomId('hg_guvenli').setEmoji(isTrusted ? '🟢' : '🟡').setLabel(isTrusted ? 'Güvenli' : 'İnceleme Gerekli').setStyle(ButtonStyle.Secondary).setDisabled(true),
+          new ButtonBuilder().setCustomId('hg_sayi').setEmoji('⚡').setLabel(`Seninle ${member.guild.memberCount}!`).setStyle(ButtonStyle.Secondary).setDisabled(true),
+        );
+
+        await girisCh.send({
+          content: `🔙 ${member.guild.name} - Giriş\n${member}\nID: ${member.id}`,
+          embeds: [kartEmbed],
+          files: [kartEk],
+          components: [satir],
+        }).catch(console.error);
       }
 
     } catch (err) {
