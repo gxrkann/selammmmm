@@ -120,7 +120,7 @@ async function buildGirisKarti({ avatarURL, displayName, username, dateText, ser
     greenSquare(ctx, 30, 162, 14);
     ctx.fillStyle = '#FFFFFF';
     ctx.font = font(17, true);
-    ctx.fillText('OXCHI® HOŞGELDİNİZ!', 52, 175);
+    ctx.fillText('GXRKAN HOŞGELDİNİZ!', 52, 175);
 
     ctx.textAlign = 'right';
     ctx.font = font(16, false);
