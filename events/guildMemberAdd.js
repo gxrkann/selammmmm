@@ -370,6 +370,8 @@ module.exports = {
 
           const kartEmbed = new EmbedBuilder()
             .setColor('#2BDB74')
+            .setAuthor({ name: `🔙 ${member.guild.name} - Giriş` })
+            .setDescription(`${member} • ID: ${member.id}`)
             .setImage('attachment://hosgeldin.png');
 
           // Bilgi butonları — Kurallar butonu YOK
@@ -381,7 +383,6 @@ module.exports = {
           );
 
           await girisCh.send({
-            content: `🔙 ${member.guild.name} - Giriş\n${member}\nID: ${member.id}`,
             embeds: [kartEmbed],
             files: [kartEk],
             components: [satir],
