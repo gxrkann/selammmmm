@@ -289,25 +289,27 @@ module.exports = {
         .setImage('attachment://welcome.png')
         .setFooter({ text: cfg.footer.text });
 
-      await member.user.send({ embeds: [embed], files: [bannerAttachment] });
+      // DM gönderimi — başarısız olsa da devam et
+      try {
+        await member.user.send({ embeds: [embed], files: [bannerAttachment] });
+      } catch (_) { }
 
       const avatarURL = member.user.displayAvatarURL({ forceStatic: true, extension: 'png', size: 256 });
       const dateTR = createdAt.toLocaleDateString('tr-TR', { day: '2-digit', month: 'long', year: 'numeric' });
       const secPng = await makeSecurityCard({ avatarURL, dateText: dateTR, isTrusted });
       const secAttachment = new AttachmentBuilder(secPng, { name: 'security.png' });
 
-      // log.json'dan lunerissecurity-log kanal ID'sini al
+      // log.json'dan kanal ID'leri
       const logData = JSON.parse(fs.readFileSync(path.join(__dirname, '../data/log.json'), 'utf8'));
       const secLogId = logData['zrmember-log'];
-      if (!secLogId) return;
+      const logCh = secLogId
+        ? (member.guild.channels.cache.get(secLogId) ||
+          await member.guild.channels.fetch(secLogId).catch(() => null))
+        : null;
 
-      const logCh =
-        member.guild.channels.cache.get(secLogId) ||
-        await member.guild.channels.fetch(secLogId).catch(() => null);
-
-      if (!logCh) return;
-
-      await logCh.send({ files: [secAttachment], content: buildSecurityMessage(member) });
+      if (logCh?.isTextBased()) {
+        await logCh.send({ files: [secAttachment], content: buildSecurityMessage(member) }).catch(() => { });
+      }
 
       const joinLogId = logData['zrgiris-log'];
       if (joinLogId) {
@@ -344,45 +346,49 @@ module.exports = {
         : null;
 
       if (girisCh?.isTextBased()) {
-        const { buildGirisKarti } = require('../utils/girisKarti');
+        try {
+          const { buildGirisKarti } = require('../utils/girisKarti');
 
-        const st = getPresence(member)?.status;
-        const dotColor = st === 'online' ? '#3BA55D'
-          : st === 'idle' ? '#FAA81A'
-            : st === 'dnd' ? '#ED4245'
-              : '#747F8D';
-        const dateTR = new Date().toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' });
+          const st = getPresence(member)?.status;
+          const dotColor = st === 'online' ? '#3BA55D'
+            : st === 'idle' ? '#FAA81A'
+              : st === 'dnd' ? '#ED4245'
+                : '#747F8D';
+          const dateTR = new Date().toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' });
 
-        const kartBuffer = await buildGirisKarti({
-          avatarURL: member.user.displayAvatarURL({ forceStatic: true, extension: 'png', size: 256 }),
-          displayName: member.displayName || member.user.globalName || member.user.username,
-          username: member.user.username,
-          dateText: dateTR,
-          serverName: member.guild.name,
-          brandText: cfg.footer.text,
-          statusText: `${cfg.footer.text} Hoşgeldiniz`,
-          dotColor,
-        });
-        const kartEk = new AttachmentBuilder(kartBuffer, { name: 'hosgeldin.png' });
+          const kartBuffer = await buildGirisKarti({
+            avatarURL: member.user.displayAvatarURL({ forceStatic: true, extension: 'png', size: 256 }),
+            displayName: member.displayName || member.user.globalName || member.user.username,
+            username: member.user.username,
+            dateText: dateTR,
+            serverName: member.guild.name,
+            brandText: cfg.footer.text,
+            statusText: `${cfg.footer.text} Hoşgeldiniz`,
+            dotColor,
+          });
+          const kartEk = new AttachmentBuilder(kartBuffer, { name: 'hosgeldin.png' });
 
-        const kartEmbed = new EmbedBuilder()
-          .setColor('#2BDB74')
-          .setImage('attachment://hosgeldin.png');
+          const kartEmbed = new EmbedBuilder()
+            .setColor('#2BDB74')
+            .setImage('attachment://hosgeldin.png');
 
-        // Bilgi butonları — Kurallar butonu YOK
-        const satir = new ActionRowBuilder().addComponents(
-          new ButtonBuilder().setCustomId('hg_kullanici').setEmoji('🌐').setLabel(`@${member.user.username}`).setStyle(ButtonStyle.Secondary).setDisabled(true),
-          new ButtonBuilder().setCustomId('hg_tarih').setEmoji('📅').setLabel(dateTR).setStyle(ButtonStyle.Secondary).setDisabled(true),
-          new ButtonBuilder().setCustomId('hg_guvenli').setEmoji(isTrusted ? '🟢' : '🟡').setLabel(isTrusted ? 'Güvenli' : 'İnceleme Gerekli').setStyle(ButtonStyle.Secondary).setDisabled(true),
-          new ButtonBuilder().setCustomId('hg_sayi').setEmoji('⚡').setLabel(`Seninle ${member.guild.memberCount}!`).setStyle(ButtonStyle.Secondary).setDisabled(true),
-        );
+          // Bilgi butonları — Kurallar butonu YOK
+          const satir = new ActionRowBuilder().addComponents(
+            new ButtonBuilder().setCustomId('hg_kullanici').setEmoji('🌐').setLabel(`@${member.user.username}`).setStyle(ButtonStyle.Secondary).setDisabled(true),
+            new ButtonBuilder().setCustomId('hg_tarih').setEmoji('📅').setLabel(dateTR).setStyle(ButtonStyle.Secondary).setDisabled(true),
+            new ButtonBuilder().setCustomId('hg_guvenli').setEmoji(isTrusted ? '🟢' : '🟡').setLabel(isTrusted ? 'Güvenli' : 'İnceleme Gerekli').setStyle(ButtonStyle.Secondary).setDisabled(true),
+            new ButtonBuilder().setCustomId('hg_sayi').setEmoji('⚡').setLabel(`Seninle ${member.guild.memberCount}!`).setStyle(ButtonStyle.Secondary).setDisabled(true),
+          );
 
-        await girisCh.send({
-          content: `🔙 ${member.guild.name} - Giriş\n${member}\nID: ${member.id}`,
-          embeds: [kartEmbed],
-          files: [kartEk],
-          components: [satir],
-        }).catch(console.error);
+          await girisCh.send({
+            content: `🔙 ${member.guild.name} - Giriş\n${member}\nID: ${member.id}`,
+            embeds: [kartEmbed],
+            files: [kartEk],
+            components: [satir],
+          }).catch(console.error);
+        } catch (kartErr) {
+          console.error('🔹 Hoşgeldin kartı gönderilemedi:', kartErr.message);
+        }
       }
 
     } catch (err) {
