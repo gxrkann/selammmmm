@@ -365,6 +365,8 @@ module.exports = {
             brandText: cfg.footer.text,
             statusText: `${cfg.footer.text} Hoşgeldiniz`,
             dotColor,
+            isTrusted,
+            memberCount: member.guild.memberCount,
           });
           const kartEk = new AttachmentBuilder(kartBuffer, { name: 'hosgeldin.png' });
 
@@ -374,18 +376,9 @@ module.exports = {
             .setDescription(`${member} • ID: ${member.id}`)
             .setImage('attachment://hosgeldin.png');
 
-          // Bilgi butonları — Kurallar butonu YOK
-          const satir = new ActionRowBuilder().addComponents(
-            new ButtonBuilder().setCustomId('hg_kullanici').setEmoji('🌐').setLabel(`@${member.user.username}`).setStyle(ButtonStyle.Secondary).setDisabled(true),
-            new ButtonBuilder().setCustomId('hg_tarih').setEmoji('📅').setLabel(dateTR).setStyle(ButtonStyle.Secondary).setDisabled(true),
-            new ButtonBuilder().setCustomId('hg_guvenli').setEmoji(isTrusted ? '🟢' : '🟡').setLabel(isTrusted ? 'Güvenli' : 'İnceleme Gerekli').setStyle(ButtonStyle.Secondary).setDisabled(true),
-            new ButtonBuilder().setCustomId('hg_sayi').setEmoji('⚡').setLabel(`Seninle ${member.guild.memberCount}!`).setStyle(ButtonStyle.Secondary).setDisabled(true),
-          );
-
           await girisCh.send({
             embeds: [kartEmbed],
             files: [kartEk],
-            components: [satir],
           }).catch(console.error);
         } catch (kartErr) {
           console.error('🔹 Hoşgeldin kartı gönderilemedi:', kartErr.message);
