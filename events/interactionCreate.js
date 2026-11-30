@@ -21,6 +21,13 @@ module.exports = {
             if (interaction.customId.startsWith('klsf:')) {
                 return require('../commands/kanalsifirla').handleButton(interaction);
             }
+            // Karşılama kartı bilgi butonları (bilgilendirme amaçlı)
+            if (interaction.customId.startsWith('hg_')) {
+                const embed = new EmbedBuilder()
+                    .setColor('#2BDB74')
+                    .setDescription('ℹ️ Bu butonlar karşılama kartındaki bilgileri gösterir, tıklanmasına gerek yoktur.');
+                return interaction.reply({ embeds: [embed], flags: 64 }).catch(() => { });
+            }
         }
 
         // Select menu interaction'ları
