@@ -417,10 +417,10 @@ module.exports = {
             )
             .addActionRowComponents(
               new ActionRowBuilder().addComponents(
-                new ButtonBuilder().setCustomId('hg_kullanici').setEmoji('🌐').setLabel(`@${member.user.username}`.slice(0, 80)).setStyle(ButtonStyle.Secondary),
-                new ButtonBuilder().setCustomId('hg_tarih').setEmoji('📅').setLabel(dateTR).setStyle(ButtonStyle.Secondary),
-                new ButtonBuilder().setCustomId('hg_guvenli').setEmoji(isTrusted ? '🟢' : '🟡').setLabel(isTrusted ? 'Güvenli' : 'İnceleme Gerekli').setStyle(ButtonStyle.Secondary),
-                new ButtonBuilder().setCustomId('hg_sayi').setEmoji('⚡').setLabel(`Seninle ${member.guild.memberCount}!`).setStyle(ButtonStyle.Secondary),
+                new ButtonBuilder().setCustomId('hg_kullanici').setEmoji('🌐').setLabel(`@${member.user.username}`.slice(0, 80)).setStyle(ButtonStyle.Secondary).setDisabled(true),
+                new ButtonBuilder().setCustomId('hg_tarih').setEmoji('📅').setLabel(dateTR).setStyle(ButtonStyle.Secondary).setDisabled(true),
+                new ButtonBuilder().setCustomId('hg_guvenli').setEmoji(isTrusted ? '🟢' : '🟡').setLabel(isTrusted ? 'Güvenli' : 'İnceleme Gerekli').setStyle(ButtonStyle.Secondary).setDisabled(true),
+                new ButtonBuilder().setCustomId('hg_sayi').setEmoji('⚡').setLabel(`Seninle ${member.guild.memberCount}!`).setStyle(ButtonStyle.Secondary).setDisabled(true),
               ),
             )
             .addActionRowComponents(
