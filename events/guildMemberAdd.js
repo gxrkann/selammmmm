@@ -4,7 +4,12 @@ const {
   EmbedBuilder,
   ActionRowBuilder,
   ButtonBuilder,
-  ButtonStyle
+  ButtonStyle,
+  ContainerBuilder,
+  SectionBuilder,
+  TextDisplayBuilder,
+  MediaGalleryBuilder,
+  MessageFlags
 } = require('discord.js');
 
 const { createCanvas, loadImage, CanvasRenderingContext2D } = require('canvas');
@@ -275,23 +280,37 @@ module.exports = {
       const bannerBuffer = await buildWelcomeBanner(member);
       const bannerAttachment = new AttachmentBuilder(bannerBuffer, { name: 'welcome.png' });
 
-      const embed = new EmbedBuilder()
-        .setTitle(`**${member.guild.name} - Hoş geldiniz !!**`)
-        .setDescription(
-          `⚠️ Merhabalar, Sunucuya Hoşgeldin. Sunucuya Giriş Yaptığın İçin Sana Oto-Rol Verdim, İyi Eğlenceler Diler..\n\n` +
-          `🔹 **Kullanıcı:** ${member} - _${displayName}_\n` +
-          `🔹 **Discord ID:** ${member.id}\n` +
-          `🔹 **Hesap Açılış Tarihi:** ${acilisTarihi}\n` +
-          `🔹 **Hesap Güvenliği:** ${statusText}`
-        )
-        .setColor('#000000')
-        .setThumbnail(member.user.displayAvatarURL({ size: 256 }))
-        .setImage('attachment://welcome.png')
-        .setFooter({ text: cfg.footer.text });
+      // Başlık emojisi: sunucuda "giris" adlı özel emoji varsa onu kullan, yoksa 🔙
+      const girisEmojiObj = member.guild.emojis.cache.find(e => /giri[sş]/i.test(e.name));
+      const girisEmoji = girisEmojiObj
+        ? `<${girisEmojiObj.animated ? 'a' : ''}:${girisEmojiObj.name}:${girisEmojiObj.id}>`
+        : '🔙';
 
-      // DM gönderimi — başarısız olsa da devam et
+      // DM gönderimi — Components V2 Container (klasik embed yok), başarısız olsa da devam et
       try {
-        await member.user.send({ embeds: [embed], files: [bannerAttachment] });
+        const dmContainer = new ContainerBuilder()
+          .setAccentColor(0x2ecc71)
+          .addTextDisplayComponents(
+            new TextDisplayBuilder().setContent(`## ${girisEmoji} ${member.guild.name} - Hoş Geldiniz!`),
+          )
+          .addTextDisplayComponents(
+            new TextDisplayBuilder().setContent(
+              `Merhabalar, sunucuya hoş geldin! Sana oto-rol verdim, iyi eğlenceler dilerim.\n\n` +
+              `🔹 **Kullanıcı:** ${member} - _${displayName}_\n` +
+              `🔹 **Discord ID:** ${member.id}\n` +
+              `🔹 **Hesap Açılış Tarihi:** ${acilisTarihi}\n` +
+              `🔹 **Hesap Güvenliği:** ${statusText}`,
+            ),
+          )
+          .addMediaGalleryComponents(
+            new MediaGalleryBuilder().addItems({ media: { url: 'attachment://welcome.png' } }),
+          );
+
+        await member.user.send({
+          components: [dmContainer],
+          files: [bannerAttachment],
+          flags: MessageFlags.IsComponentsV2,
+        });
       } catch (_) { }
 
       const avatarURL = member.user.displayAvatarURL({ forceStatic: true, extension: 'png', size: 256 });
@@ -366,26 +385,58 @@ module.exports = {
             statusText: `${cfg.footer.text} Hoşgeldiniz`,
             dotColor,
           });
-          const kartEk = new AttachmentBuilder(kartBuffer, { name: 'hosgeldin.png' });
+          const kartEk = new AttachmentBuilder(kartBuffer, { name: 'welcome.png' });
 
-          const kartEmbed = new EmbedBuilder()
-            .setColor('#2BDB74')
-            .setAuthor({ name: `🔙 ${member.guild.name} - Giriş` })
-            .setDescription(`${member} • ID: ${member.id}`)
-            .setImage('attachment://hosgeldin.png');
+          // Kurallar kanalı: Discord'un kural kanalı → isimle ara → hoşgeldin kanalı
+          const kurallarCh =
+            member.guild.rulesChannel ||
+            member.guild.channels.cache.find(c => /^(kurallar|kural|rules)$/i.test(c.name));
+          const girisUrl = `https://discord.com/channels/${member.guild.id}/${girisCh.id}`;
+          const kurallarUrl = `https://discord.com/channels/${member.guild.id}/${(kurallarCh || girisCh).id}`;
 
-          // Bilgi butonları — kartla AYNI mesajda, kartın hemen altında (Kurallar yok)
-          const satir = new ActionRowBuilder().addComponents(
-            new ButtonBuilder().setCustomId('hg_kullanici').setEmoji('🌐').setLabel(`@${member.user.username}`).setStyle(ButtonStyle.Secondary),
-            new ButtonBuilder().setCustomId('hg_tarih').setEmoji('📅').setLabel(dateTR).setStyle(ButtonStyle.Secondary),
-            new ButtonBuilder().setCustomId('hg_guvenli').setEmoji(isTrusted ? '🟢' : '🟡').setLabel(isTrusted ? 'Güvenli' : 'İnceleme Gerekli').setStyle(ButtonStyle.Secondary),
-            new ButtonBuilder().setCustomId('hg_sayi').setEmoji('⚡').setLabel(`Seninle ${member.guild.memberCount}!`).setStyle(ButtonStyle.Secondary),
-          );
+          // ---- Components V2: tek Container içinde başlık, kullanıcı, görsel ve butonlar ----
+          const container = new ContainerBuilder()
+            .setAccentColor(0x2ecc71)
+            .addSectionComponents(
+              new SectionBuilder()
+                .addTextDisplayComponents(
+                  new TextDisplayBuilder().setContent(`## ${girisEmoji} ${member.guild.name} - Giriş`),
+                )
+                .setButtonAccessory(
+                  new ButtonBuilder()
+                    .setStyle(ButtonStyle.Link)
+                    .setLabel(`${member.guild.name} - Giriş`.slice(0, 80))
+                    .setURL(girisUrl),
+                ),
+            )
+            .addTextDisplayComponents(
+              new TextDisplayBuilder().setContent(`${member}\n\`ID: ${member.id}\``),
+            )
+            .addMediaGalleryComponents(
+              new MediaGalleryBuilder().addItems({ media: { url: 'attachment://welcome.png' } }),
+            )
+            .addActionRowComponents(
+              new ActionRowBuilder().addComponents(
+                new ButtonBuilder().setCustomId('hg_kullanici').setEmoji('🌐').setLabel(`@${member.user.username}`.slice(0, 80)).setStyle(ButtonStyle.Secondary),
+                new ButtonBuilder().setCustomId('hg_tarih').setEmoji('📅').setLabel(dateTR).setStyle(ButtonStyle.Secondary),
+                new ButtonBuilder().setCustomId('hg_guvenli').setEmoji(isTrusted ? '🟢' : '🟡').setLabel(isTrusted ? 'Güvenli' : 'İnceleme Gerekli').setStyle(ButtonStyle.Secondary),
+                new ButtonBuilder().setCustomId('hg_sayi').setEmoji('⚡').setLabel(`Seninle ${member.guild.memberCount}!`).setStyle(ButtonStyle.Secondary),
+              ),
+            )
+            .addActionRowComponents(
+              new ActionRowBuilder().addComponents(
+                new ButtonBuilder()
+                  .setStyle(ButtonStyle.Link)
+                  .setEmoji('🔗')
+                  .setLabel('Kurallar')
+                  .setURL(kurallarUrl),
+              ),
+            );
 
           await girisCh.send({
-            embeds: [kartEmbed],
+            components: [container],
             files: [kartEk],
-            components: [satir],
+            flags: MessageFlags.IsComponentsV2,
           }).catch(console.error);
         } catch (kartErr) {
           console.error('🔹 Hoşgeldin kartı gönderilemedi:', kartErr.message);
