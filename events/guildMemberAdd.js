@@ -394,6 +394,13 @@ module.exports = {
           const girisUrl = `https://discord.com/channels/${member.guild.id}/${girisCh.id}`;
           const kurallarUrl = `https://discord.com/channels/${member.guild.id}/${(kurallarCh || girisCh).id}`;
 
+          // Etiketler tek satıra sığacak şekilde kısaltılır (V2 ActionRow taşarsa alt satıra kayar)
+          const shortUser = member.user.username.length > 4
+            ? member.user.username.slice(0, 4) + '…'
+            : member.user.username;
+          const now = new Date();
+          const dateShort = `${String(now.getDate()).padStart(2, '0')}.${String(now.getMonth() + 1).padStart(2, '0')}`;
+
           // ---- Components V2: tek Container içinde başlık, kullanıcı, görsel ve butonlar ----
           const container = new ContainerBuilder()
             .setAccentColor(0x2ecc71)
@@ -417,10 +424,10 @@ module.exports = {
             )
             .addActionRowComponents(
               new ActionRowBuilder().addComponents(
-                new ButtonBuilder().setCustomId('hg_kullanici').setEmoji('🌐').setLabel(`@${member.user.username}`.slice(0, 80)).setStyle(ButtonStyle.Secondary).setDisabled(true),
-                new ButtonBuilder().setCustomId('hg_tarih').setEmoji('📅').setLabel(dateTR).setStyle(ButtonStyle.Secondary).setDisabled(true),
-                new ButtonBuilder().setCustomId('hg_guvenli').setEmoji(isTrusted ? '🟢' : '🟡').setLabel(isTrusted ? 'Güvenli' : 'İnceleme Gerekli').setStyle(ButtonStyle.Secondary).setDisabled(true),
-                new ButtonBuilder().setCustomId('hg_sayi').setEmoji('⚡').setLabel(`Seninle ${member.guild.memberCount}!`).setStyle(ButtonStyle.Secondary).setDisabled(true),
+                new ButtonBuilder().setCustomId('hg_kullanici').setEmoji('🌐').setLabel(`@${shortUser}`).setStyle(ButtonStyle.Secondary).setDisabled(true),
+                new ButtonBuilder().setCustomId('hg_tarih').setEmoji('📅').setLabel(dateShort).setStyle(ButtonStyle.Secondary).setDisabled(true),
+                new ButtonBuilder().setCustomId('hg_guvenli').setEmoji(isTrusted ? '🟢' : '🟡').setLabel(isTrusted ? 'Güvenli' : 'Riskli').setStyle(ButtonStyle.Secondary).setDisabled(true),
+                new ButtonBuilder().setCustomId('hg_sayi').setEmoji('⚡').setLabel(`Seninle ${member.guild.memberCount}`).setStyle(ButtonStyle.Secondary).setDisabled(true),
               ),
             )
             .addActionRowComponents(
