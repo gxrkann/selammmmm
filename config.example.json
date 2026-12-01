@@ -12,6 +12,8 @@
         "BURAYA_EKIP_ROL_ID_YAZIN_1",
         "BURAYA_EKIP_ROL_ID_YAZIN_2"
     ],
+    "etkinlikRoleId": "1570497374483128462",
+    "etkinlikBanner": "",
     "welcomeChannelId": "BURAYA_KARŞILAMA_KANALI_ID_YAZIN",
     "ticketCategoryId": "BURAYA_TICKET_KATEGORI_ID_YAZIN",
     "voiceChannelId": "BURAYA_SES_KANALI_ID_YAZIN",

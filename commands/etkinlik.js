@@ -1,30 +1,78 @@
 // commands/etkinlik.js
-// In-game etkinlik yoklama sistemi — RAGE Crew tarzı
-// Butonlar: ✅ ᴋᴀᴛıʟ / ❌ ᴀʏʀɪʟ / ℹ️ ʙɪʟɢɪ / ⛔ ɪ̇ᴘᴛᴀʟ ᴇᴛ
-// Liste alfabetik sıralı, DM gitmez, gece 12'de kendini imha eder.
+// Redzone / in-game yoklama sistemi — Components V2 yerleşimi
+//
+// Yerleşim (yukarıdan aşağıya):
+//   1) Başlık + sağ üst thumbnail + rol etiketi
+//   2) Bilgi satırları (kadro, yedek, bitiş, süre, toplanma) + doluluk barları
+//   3) Numaralı katılımcı listesi (aşağı doğru)
+//   4) Butonlar (listenin altında, resmin üstünde)
+//   5) Büyük banner resmi (en altta)
+//   6) Resmin hemen altında rol kuralı/bilgi satırı
+//
+// Rol: varsayılan sabit hedef rol 1570497374483128462 (@Redzone Kadro (silme))
+// Katılınca rol verilir; ayrılınca ve süre bitince rol geri alınır.
 const {
-    SlashCommandBuilder, EmbedBuilder, ActionRowBuilder,
-    ButtonBuilder, ButtonStyle, ChannelType, AttachmentBuilder
+    SlashCommandBuilder,
+    EmbedBuilder,
+    ActionRowBuilder,
+    ButtonBuilder,
+    ButtonStyle,
+    ChannelType,
+    AttachmentBuilder,
+    MessageFlags,
+    ContainerBuilder,
+    SectionBuilder,
+    TextDisplayBuilder,
+    ThumbnailBuilder,
+    MediaGalleryBuilder,
 } = require('discord.js');
 const config = require('../config.json');
 const fs = require('fs');
 const path = require('path');
 
 const ETKINLIK_FILE = path.join(__dirname, '../data/etkinlik.json');
-const BRAND = config.footer.text;
+const DATA_DIR = path.join(__dirname, '../data');
+const BRAND = config.footer?.text || 'Gxrkan';
+
+// Sabit hedef rol (istenen): @Redzone Kadro (silme)
+const REDZONE_ROLE_ID = '1570497374483128462';
+
+// Özel emoji adları ve bulunamazsa kullanılacak fallback'ler
+const EMOJI_NAMES = {
+    status: 'kechi_status',
+    member: 'kechi_member',
+    target: 'kechi_target',
+    saat: 'oxchi_saat',
+    ayarlar: 'oxchi_ayarlar',
+    voice: 'kechi_voice',
+};
+
+const EMOJI_FALLBACKS = {
+    status: '📢',
+    member: '👥',
+    target: '🎯',
+    saat: '⏰',
+    ayarlar: '⚙️',
+    voice: '🔊',
+};
+
+// Banner ayarı: config.json içine `"etkinlikBanner": "https://.../resim.png"`
+// veya `"etkinlikBanner": "data/redzone-banner.png"` yazabilirsin.
+// Boş bırakırsan data/redzone-banner.* aranır, yoksa Sanzy logosu kullanılır.
+const BANNER_SETTING = String(config.etkinlikBanner || config.redzoneBanner || '').trim();
 
 /* ---------------- Veri yardımcıları ---------------- */
 function load() {
     try {
         if (fs.existsSync(ETKINLIK_FILE)) return JSON.parse(fs.readFileSync(ETKINLIK_FILE, 'utf8'));
-    } catch (e) { console.error('[ETKİNİLİK] Veri okunamadı:', e.message); }
+    } catch (e) { console.error('[ETKİNLİK] Veri okunamadı:', e.message); }
     return {};
 }
 
 function save(data) {
     try {
         fs.writeFileSync(ETKINLIK_FILE, JSON.stringify(data, null, 2), 'utf8');
-    } catch (e) { console.error('[ETKİNİLİK] Veri yazılamadı:', e.message); }
+    } catch (e) { console.error('[ETKİNLİK] Veri yazılamadı:', e.message); }
 }
 
 function getActive() { return load().active || null; }
@@ -33,7 +81,8 @@ function clearActive() { const d = load(); delete d.active; save(d); }
 
 function isOwner(interaction, ev) {
     if (ev && interaction.user.id === ev.ownerId) return true;
-    if (config.ownerId.includes(interaction.user.id)) return true;
+    const owners = Array.isArray(config.ownerId) ? config.ownerId : [config.ownerId];
+    if (owners.includes(interaction.user.id)) return true;
     if (config.ownerRoleId && interaction.member?.roles?.cache?.has(config.ownerRoleId)) return true;
     return false;
 }
@@ -46,7 +95,6 @@ function nextMidnight() {
 }
 
 /* ---------------- HH:MM saati çözücü ---------------- */
-// "20:50" veya "20.50" → { h, min } — geçersizse null
 function parseTime(str) {
     const m = String(str).trim().match(/^([01]?\d|2[0-3])[:.]([0-5]\d)$/);
     if (!m) return null;
@@ -63,7 +111,7 @@ function atHourToday(t) {
 
 /* ---------------- Alfabetik sıralama ---------------- */
 function sortByIdsAlphabetically(ids, guild) {
-    return [...ids].sort((a, b) => {
+    return [...(ids || [])].sort((a, b) => {
         const ma = guild?.members?.cache?.get(a);
         const mb = guild?.members?.cache?.get(b);
         const na = (ma?.displayName || ma?.user?.username || a).toLowerCase();
@@ -72,72 +120,220 @@ function sortByIdsAlphabetically(ids, guild) {
     });
 }
 
-/* ---------------- Embed — referans tasarıma birebir ---------------- */
-function buildPayload(ev, guild) {
-    const roleMention = ev.roleId ? `<@&${ev.roleId}>` : `@${BRAND}`;
-
-    const sortedKadro = sortByIdsAlphabetically(ev.kadro, guild);
-    const sortedYedek = sortByIdsAlphabetically(ev.yedek, guild);
-
-    const kadroList = sortedKadro.length
-        ? sortedKadro.map((id, i) => `${i + 1}. <@${id}>`).join('\n')
-        : '_Henüz katılım yok_';
-    const yedekList = sortedYedek.map((id, i) => `${i + 1}. <@${id}>`).join('\n');
-
-    const sureSaat = Math.max(1, Math.round((ev.endAt - ev.startAt) / 3_600_000));
-    const endSec = Math.floor(ev.endAt / 1000);
-
-    // 1. embed — 5 satır bilgi + KADRO/YEDEK listesi (hepsi üstte, logonun üstünde)
-    const descLines = [
-        roleMention,
-        '',
-        `1 • 🔴 **ᴋᴀᴅʀᴏ:** ${ev.kadro.length}/${ev.kadroMax}`,
-        `2 • 🔵 **ʏᴇᴅᴇᴋ:** ${ev.yedek.length}/${ev.yedekMax}`,
-        `3 • 🌙 **ʙɪ̇ᴛɪ̇ş:** <t:${endSec}:F> · <t:${endSec}:R>`,
-        `4 • ☀️ **sᴜ̈ʀᴇ:** ${sureSaat} SAAT`,
-        `5 • 🔊 **ᴛᴏᴘʟᴀɴᴍᴀ:** <t:${Math.floor(ev.toplasmaAt / 1000)}:t>`,
-        '',
-        `**KADRO**`,
-        kadroList,
+/* ---------------- Emoji çözümleme (tek yerden) ---------------- */
+function emojiFor(guild, key) {
+    const name = EMOJI_NAMES[key];
+    const caches = [
+        guild?.emojis?.cache,
+        guild?.client?.emojis?.cache,
+        guild?.client?.application?.emojis?.cache,
     ];
-    if (sortedYedek.length) descLines.push('', `**YEDEK**`, yedekList);
 
-    const embed1 = new EmbedBuilder()
-        .setColor('#5865F2')
-        .setTitle(`🔊 @${BRAND}-YOKLAMA`)
-        .setDescription(descLines.join('\n').slice(0, 4096))
-        .setImage('attachment://logo.png')
-        .setThumbnail('attachment://logo.png')
-        .setFooter({ text: `Katılınca @${BRAND} Kadro (silme) VERİLİR. AYRILINCA VE SÜRE BİTİNCE ALINIR.` });
+    for (const cache of caches) {
+        if (!cache) continue;
+        const found = typeof cache.find === 'function'
+            ? cache.find(e => e.name === name)
+            : [...cache.values()].find(e => e.name === name);
+        if (found) return `<${found.animated ? 'a' : ''}:${found.name}:${found.id}>`;
+    }
 
-    const logoPath = path.join(__dirname, '../Sanzy_logosu_ve_ylan_detaylar.png');
-    return { embeds: [embed1], file: fs.existsSync(logoPath) ? logoPath : null };
+    return EMOJI_FALLBACKS[key];
 }
 
-function buildButtons() {
+/* ---------------- Dinamik doluluk barı (3. görsel) ---------------- */
+// Kişi sayısı arttıkça dolar; kadro/yedek kotasına göre oranlanır.
+function dolulukBari(dolu, kota, uzunluk = 12) {
+    const max = Math.max(0, Number(kota) || 0);
+    const deger = Math.max(0, Math.min(Number(dolu) || 0, max || Number(dolu) || 0));
+    const oran = max > 0 ? deger / max : 0;
+    const doluBlok = Math.max(0, Math.min(uzunluk, Math.round(oran * uzunluk)));
+    return '█'.repeat(doluBlok) + '░'.repeat(Math.max(0, uzunluk - doluBlok));
+}
+
+/* ---------------- Süre metni ---------------- */
+function sureMetni(ev) {
+    const ms = Math.max(0, (ev.endAt || 0) - (ev.startAt || 0));
+    const saat = Math.floor(ms / 3_600_000);
+    const dk = Math.round((ms % 3_600_000) / 60_000);
+    if (saat > 0 && dk > 0) return `${saat} ꜱᴀᴀᴛ ${dk} ᴅᴋ`;
+    if (saat > 0) return `${saat} ꜱᴀᴀᴛ`;
+    return `${Math.max(1, dk)} ᴅᴋ`;
+}
+
+/* ---------------- Banner çözümleme (kolay değiştirme) ---------------- */
+function resolveBanner() {
+    const adaylar = [];
+
+    if (BANNER_SETTING) {
+        if (/^https?:\/\//i.test(BANNER_SETTING)) {
+            return { url: BANNER_SETTING, file: null };
+        }
+        adaylar.push(path.isAbsolute(BANNER_SETTING)
+            ? BANNER_SETTING
+            : path.join(__dirname, '..', BANNER_SETTING));
+    }
+
+    // data/redzone-banner.(png|jpg|jpeg|gif|webp)
+    try {
+        for (const n of fs.readdirSync(DATA_DIR)) {
+            if (/^redzone-banner\.(png|jpe?g|gif|webp)$/i.test(n)) {
+                adaylar.push(path.join(DATA_DIR, n));
+            }
+        }
+    } catch { /* yoksay */ }
+
+    // Son çare: proje kökündeki büyük logo
+    adaylar.push(path.join(__dirname, '../Sanzy_logosu_ve_ylan_detaylar.png'));
+
+    for (const file of adaylar) {
+        if (file && fs.existsSync(file)) {
+            const name = path.basename(file);
+            return { url: `attachment://${name}`, file };
+        }
+    }
+    return { url: null, file: null };
+}
+
+/* ---------------- Katılımcı listesi ---------------- */
+function katilimciListesi(ev, guild) {
+    const kadro = sortByIdsAlphabetically(ev.kadro, guild);
+    const yedek = sortByIdsAlphabetically(ev.yedek, guild);
+
+    if (!kadro.length && !yedek.length) return '_Henüz katılım yok_';
+
+    const lines = [];
+    let i = 1;
+    for (const id of kadro) lines.push(`${i++}. <@${id}>`);
+    for (const id of yedek) lines.push(`${i++}. <@${id}> · \`yedek\``);
+    return lines.join('\n');
+}
+
+/* ---------------- Butonlar ---------------- */
+function buildButtons(disabled = false) {
     return new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('etk_katil').setLabel('ᴋᴀᴛıʟ').setStyle(ButtonStyle.Success).setEmoji('✅'),
-        new ButtonBuilder().setCustomId('etk_ayril').setLabel('ᴀʏʀɪʟ').setStyle(ButtonStyle.Danger).setEmoji('❌'),
-        new ButtonBuilder().setCustomId('etk_bilgi').setLabel('ʙɪʟɢɪ').setStyle(ButtonStyle.Primary).setEmoji('ℹ️'),
-        new ButtonBuilder().setCustomId('etk_iptal').setLabel('ɪ̇ᴘᴛᴀʟ ᴇᴛ').setStyle(ButtonStyle.Secondary).setEmoji('⛔'),
+        new ButtonBuilder().setCustomId('etk_katil').setLabel('ᴋᴀᴛıʟ').setStyle(ButtonStyle.Success).setEmoji('✅').setDisabled(disabled),
+        new ButtonBuilder().setCustomId('etk_ayril').setLabel('ᴀʏʀɪʟ').setStyle(ButtonStyle.Danger).setEmoji('❌').setDisabled(disabled),
+        new ButtonBuilder().setCustomId('etk_bilgi').setLabel('ʙɪʟɢɪ').setStyle(ButtonStyle.Primary).setEmoji('ℹ️').setDisabled(disabled),
+        new ButtonBuilder().setCustomId('etk_iptal').setLabel('ɪ̇ᴘᴛᴀʟ ᴇᴛ').setStyle(ButtonStyle.Secondary).setEmoji('⛔').setDisabled(disabled),
     );
 }
 
-async function sendEventMessage(kanal, ev) {
-    // Üyeleri cache'e yükle — alfabetik sıralama için gerekli
-    await kanal.guild.members.fetch().catch(() => {});
+/* ---------------- Payload (Components V2) ---------------- */
+function buildPayload(ev, guild, extraLine = null) {
+    const roleId = ev.roleId || REDZONE_ROLE_ID;
+    const roleMention = `<@&${roleId}>`;
+    const banner = resolveBanner();
+    const bitti = ev.status === 'bitti';
 
-    const { embeds, file } = buildPayload(ev, kanal.guild);
-    const payload = { embeds, components: [buildButtons()], fetchReply: true };
-    if (file) payload.files = [new AttachmentBuilder(file, { name: 'logo.png' })];
+    const E = {
+        status: emojiFor(guild, 'status'),
+        member: emojiFor(guild, 'member'),
+        target: emojiFor(guild, 'target'),
+        saat: emojiFor(guild, 'saat'),
+        ayarlar: emojiFor(guild, 'ayarlar'),
+        voice: emojiFor(guild, 'voice'),
+    };
+
+    const endSec = Math.floor((ev.endAt || Date.now()) / 1000);
+    const toplanma = ev.toplanmaAt ? `: <t:${Math.floor(ev.toplanmaAt / 1000)}:t>` : '';
+
+    const satirlar = [
+        `### ${E.status} redzone`,
+        roleMention,
+        '',
+        `${E.member} ・ ᴋᴀᴅʀᴏ: ${dolulukBari(ev.kadro?.length, ev.kadroMax)} ${ev.kadro?.length ?? 0}/${ev.kadroMax}`,
+        `${E.target} ・ ʏᴇᴅᴇᴋ: ${dolulukBari(ev.yedek?.length, ev.yedekMax)} ${ev.yedek?.length ?? 0}/${ev.yedekMax}`,
+        `${E.saat} ・ ʙɪᴛɪꜱ: <t:${endSec}:F> · <t:${endSec}:R>`,
+        `${E.ayarlar} ・ ꜱᴜʀᴇ: ${sureMetni(ev)}`,
+        `${E.voice} ・ ᴛᴏᴘʟᴀɴᴍᴀ${toplanma}`,
+        '',
+        '**ᴋᴀᴛɪʟɪᴍᴄɪʟᴀʀ**',
+        katilimciListesi(ev, guild),
+    ];
+
+    if (bitti) satirlar.push('', '**✅ ʏᴏᴋʟᴀᴍᴀ ᴛᴀᴍᴀᴍʟᴀɴᴅɪ**');
+    if (extraLine) satirlar.push('', extraLine);
+
+    let icerik = satirlar.join('\n');
+    if (icerik.length > 3900) icerik = `${icerik.slice(0, 3900)}…`;
+
+    const container = new ContainerBuilder().setAccentColor(0xed4245);
+    const icerikDisplay = new TextDisplayBuilder().setContent(icerik);
+
+    // 1) Başlık + rol + bilgi + liste (sağ üstte küçük thumbnail)
+    if (banner.url) {
+        container.addSectionComponents(
+            new SectionBuilder()
+                .addTextDisplayComponents(icerikDisplay)
+                .setThumbnailAccessory(new ThumbnailBuilder().setURL(banner.url)),
+        );
+    } else {
+        container.addTextDisplayComponents(icerikDisplay);
+    }
+
+    // 2) Butonlar: listenin altında, resmin üstünde
+    container.addActionRowComponents(buildButtons(bitti));
+
+    // 3) Büyük banner resmi: en altta
+    if (banner.url) {
+        container.addMediaGalleryComponents(
+            new MediaGalleryBuilder().addItems({ media: { url: banner.url } }),
+        );
+    }
+
+    // 4) Resmin hemen altında kural/bilgi satırı
+    container.addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(
+            `ᴋᴀᴛɪʟɪɴᴄᴀ ${roleMention} ᴠᴇʀɪʟɪʀ. ᴀʏʀɪʟɪɴᴄᴀ ᴠᴇ ꜱᴜʀᴇ ʙɪᴛɪɴᴄᴇ ᴀʟɪɴɪʀ.`,
+        ),
+    );
+
+    const files = banner.file
+        ? [new AttachmentBuilder(banner.file, { name: path.basename(banner.file) })]
+        : [];
+
+    return { container, files };
+}
+
+/* ---------------- Mesaj gönderme / güncelleme ---------------- */
+async function sendEventMessage(kanal, ev) {
+    // Alfabetik sıralama için üyeleri cache'e yükle
+    await kanal.guild.members.fetch().catch(() => { });
+
+    const { container, files } = buildPayload(ev, kanal.guild);
+    const payload = {
+        components: [container],
+        flags: MessageFlags.IsComponentsV2,
+        fetchReply: true,
+    };
+    if (files.length) payload.files = files;
     return kanal.send(payload);
+}
+
+async function updateEventMessage(client, ev, extraLine = null) {
+    try {
+        const channel = await client.channels.fetch(ev.channelId).catch(() => null);
+        if (!channel || !channel.isTextBased()) return;
+        const message = await channel.messages.fetch(ev.messageId).catch(() => null);
+        if (!message) return;
+
+        const guild = message.guild;
+        await guild.members.fetch().catch(() => { });
+
+        const { container, files } = buildPayload(ev, guild, extraLine);
+        const payload = { components: [container] };
+        if (files.length) payload.files = files; // attachment:// için her edit'te yeniden ekle
+        await message.edit(payload);
+    } catch (e) {
+        console.error('[ETKİNLİK] Mesaj güncelleme hatası:', e.message);
+    }
 }
 
 /* ---------------- Komut ---------------- */
 module.exports = {
     data: new SlashCommandBuilder()
         .setName('ingame')
-        .setDescription('In-game yoklama oluşturur (bitişte kendini imha eder, saatler HH:MM ile ayarlanır)')
+        .setDescription('Redzone / in-game yoklama oluşturur')
         .addIntegerOption(o => o.setName('kadro').setDescription('Kadro kapasitesi (ana kadro)').setRequired(true).setMinValue(1).setMaxValue(50))
         .addIntegerOption(o => o.setName('yedek').setDescription('Yedek kapasitesi').setRequired(true).setMinValue(0).setMaxValue(20))
         .addIntegerOption(o => o.setName('baslangic').setDescription('Kaç dakika sonra başlasın? (boş: hemen başlar)').setMinValue(1).setMaxValue(720))
@@ -147,7 +343,8 @@ module.exports = {
         .addChannelOption(o => o.setName('kanal').setDescription('Mesajın gönderileceği kanal (boş: bu kanal)')),
 
     async execute(interaction) {
-        const isOwnerUser = config.ownerId.includes(interaction.user.id);
+        const owners = Array.isArray(config.ownerId) ? config.ownerId : [config.ownerId];
+        const isOwnerUser = owners.includes(interaction.user.id);
         const isOwnerRole = config.ownerRoleId && interaction.member?.roles?.cache?.has(config.ownerRoleId);
         if (!isOwnerUser && !isOwnerRole) {
             return interaction.reply({ content: '❌ Bu komutu sadece yetkililer kullanabilir!', ephemeral: true });
@@ -155,10 +352,6 @@ module.exports = {
 
         if (getActive()) {
             return interaction.reply({ content: '❌ Zaten aktif bir etkinlik var! Önce İPTAL ET butonunu kullanın.', ephemeral: true });
-        }
-
-        if (!config.etkinlikRoleId || config.etkinlikRoleId.startsWith('BURAYA_')) {
-            return interaction.reply({ content: '❌ `config.json` içinde `etkinlikRoleId` ayarlı değil! Önce perm verilecek rolün ID\'sini girin.', ephemeral: true });
         }
 
         await interaction.deferReply({ ephemeral: true });
@@ -169,7 +362,6 @@ module.exports = {
         const kod = interaction.options.getString('kod') || Math.random().toString(36).slice(2, 8).toUpperCase();
         const kanal = interaction.options.getChannel('kanal') ?? interaction.channel;
 
-        // Opsiyonel saatler: toplanma & bitiş (HH:MM)
         const toplanmaStr = interaction.options.getString('toplanma');
         const bitisStr = interaction.options.getString('bitis');
 
@@ -194,15 +386,13 @@ module.exports = {
         const now = Date.now();
         const startAt = now + baslangicDk * 60_000;
 
-        // Bitiş: verilmediyse gece 12; verildiyse başlangıçtan sonra olmalı
         if (endAt === null) endAt = nextMidnight();
         if (endAt <= startAt) {
             return interaction.editReply('❌ Bitiş saati başlangıçtan sonra olmalı! (Örn: `bitis:22:30`)');
         }
 
-        // Toplanma: verilmediyse başlangıç - 10 dk (min: şimdi)
         if (toplanmaAt === null) {
-            toplasmaAt = baslangicDk >= 10 ? startAt - 10 * 60_000 : now;
+            toplanmaAt = baslangicDk >= 10 ? startAt - 10 * 60_000 : now;
         }
 
         const ev = {
@@ -215,9 +405,9 @@ module.exports = {
             startAt,
             endAt,
             code: kod,
-            roleId: config.etkinlikRoleId,
+            roleId: REDZONE_ROLE_ID,
             status: baslangicDk === 0 ? 'basladi' : 'beklemede',
-            toplasmaAt
+            toplanmaAt,
         };
 
         const message = await sendEventMessage(kanal, ev);
@@ -230,7 +420,9 @@ module.exports = {
         setTimeout(() => module.exports.endEvent(interaction.client), Math.max(1000, ev.endAt - now));
 
         const bitisYazi = `<t:${Math.floor(ev.endAt / 1000)}:F>`;
-        await interaction.editReply(`✅ Etkinlik oluşturuldu: ${kanal}\n🌙 **Bitiş / silinme:** ${bitisYazi} — mesaj silinir, tüm roller geri çekilir.`);
+        await interaction.editReply(
+            `✅ Yoklama oluşturuldu: ${kanal}\n🌙 **Bitiş:** ${bitisYazi} — roller geri alınır, yoklama tamamlandı olarak güncellenir.`,
+        );
     },
 
     /* ---------------- Buton handler ---------------- */
@@ -241,37 +433,43 @@ module.exports = {
         }
 
         const userId = interaction.user.id;
+        const roleId = ev.roleId || REDZONE_ROLE_ID;
 
         /* ---- KATIL ---- */
         if (interaction.customId === 'etk_katil') {
+            if (ev.status === 'bitti') {
+                return interaction.reply({ content: '⛔ Bu yoklama tamamlandı.', ephemeral: true });
+            }
             if (ev.kadro.includes(userId) || ev.yedek.includes(userId)) {
                 return interaction.reply({ content: '⚠️ Zaten katıldın!', ephemeral: true });
             }
-            // Önce hemen cevap ver (3 sn limiti), embed güncellemesi sonra çalışsın
-            await interaction.deferReply({ ephemeral: true });
-            const started = ev.status !== 'beklemede';
 
+            await interaction.deferReply({ ephemeral: true });
+
+            let yedekMi = false;
             if (ev.kadro.length < ev.kadroMax) {
                 ev.kadro.push(userId);
-                setActive(ev);
             } else if (ev.yedek.length < ev.yedekMax) {
                 ev.yedek.push(userId);
-                setActive(ev);
-                await updateEmbed(interaction.client, ev);
-                return interaction.editReply('✅ Kadro dolu — **YEDEK** olarak kaydoldun!');
+                yedekMi = true;
             } else {
                 return interaction.editReply('❌ Kadro ve yedek dolu!');
             }
+            setActive(ev);
 
-            if (started) {
-                const member = await interaction.guild.members.fetch(userId).catch(() => null);
-                if (member && ev.roleId && !member.roles.cache.has(ev.roleId)) {
-                    await member.roles.add(ev.roleId, 'Etkinlik katılımı').catch(() => { });
-                }
+            // Katılınca rol her durumda verilir
+            const member = await interaction.guild.members.fetch(userId).catch(() => null);
+            if (member && roleId && !member.roles.cache.has(roleId)) {
+                await member.roles.add(roleId, 'Redzone yoklama katılımı')
+                    .catch(error => console.error('[ETKİNLİK] Rol verilemedi:', member.user?.tag, error.message));
             }
 
-            await updateEmbed(interaction.client, ev);
-            return interaction.editReply(started ? '✅ Etkinliğe katıldın — rol verildi.' : '✅ Etkinliğe katıldın! Rol başlangıçta verilecek.');
+            await updateEventMessage(interaction.client, ev);
+            return interaction.editReply(
+                yedekMi
+                    ? '✅ Kadro dolu — **YEDEK** olarak kaydoldun, rol verildi.'
+                    : '✅ Yoklamaya katıldın — rol verildi.',
+            );
         }
 
         /* ---- AYRIL ---- */
@@ -285,39 +483,45 @@ module.exports = {
             ev.kadro = ev.kadro.filter(id => id !== userId);
             ev.yedek = ev.yedek.filter(id => id !== userId);
 
+            // Boşalan kadro yerine yedeği yükselt
             if (ev.kadro.length < ev.kadroMax && ev.yedek.length > 0) {
                 const promoted = ev.yedek.shift();
                 ev.kadro.push(promoted);
-                if (ev.status !== 'beklemede' && ev.roleId) {
+                if (roleId) {
                     const m = await interaction.guild.members.fetch(promoted).catch(() => null);
-                    if (m && !m.roles.cache.has(ev.roleId)) {
-                        await m.roles.add(ev.roleId, 'Yedekten kadroya yükseltildi').catch(() => { });
+                    if (m && !m.roles.cache.has(roleId)) {
+                        await m.roles.add(roleId, 'Yedekten kadroya yükseltildi').catch(() => { });
                     }
                 }
             }
 
-            if (ev.roleId) {
+            // Ayrılan kişiden rolü al
+            if (roleId) {
                 const member = await interaction.guild.members.fetch(userId).catch(() => null);
-                if (member) await member.roles.remove(ev.roleId, 'Etkinlikten ayrıldı').catch(() => { });
+                if (member && member.roles.cache.has(roleId)) {
+                    await member.roles.remove(roleId, 'Redzone yoklamasından ayrıldı')
+                        .catch(error => console.error('[ETKİNLİK] Rol alınamadı:', member.user?.tag, error.message));
+                }
             }
 
             setActive(ev);
-            await updateEmbed(interaction.client, ev);
-            return interaction.editReply('👋 Etkinlikten ayrıldın.');
+            await updateEventMessage(interaction.client, ev);
+            return interaction.editReply('👋 Etkinlikten ayrıldın — rolün geri alındı.');
         }
 
         /* ---- BİLGİ ---- */
         if (interaction.customId === 'etk_bilgi') {
-            const started = ev.status !== 'beklemede';
+            const roleMention = `<@&${roleId}>`;
             const embed = new EmbedBuilder()
                 .setColor('#2b6cb0')
-                .setTitle('ℹ️ ETKİNLİK BİLGİLERİ')
+                .setTitle('ℹ️ YOKLAMA BİLGİLERİ')
                 .setDescription(
-                    `✅ **${interaction.member}** — \`${ev.roleId ? 'ROL' : ''}\` ${started ? 'VERİLDİ' : 'BAŞLANGIÇTA VERİLECEK'}\n` +
-                    `🎯 **BAŞLANGIÇ:** <t:${Math.floor(ev.startAt / 1000)}:F> (<t:${Math.floor(ev.startAt / 1000)}:R>)\n` +
-                    `🌙 **BİTİŞ:** <t:${Math.floor(ev.endAt / 1000)}:F> — <t:${Math.floor(ev.endAt / 1000)}:R>\n` +
-                    `🔑 **ETKİNLİK KODU:** ${started ? `\`${ev.code}\`` : '`YOK`'}\n\n` +
-                    `🚨 **BİTİŞ SAATİNDE ETKİNLİK MESAJI SİLİNECEK VE ROLÜ OLAN HERKESDEN ROL GERİ ÇEKİLECEK.**`
+                    `🎯 **HEDEF ROL:** ${roleMention}\n` +
+                    `👥 **KADRO:** ${ev.kadro.length}/${ev.kadroMax}\n` +
+                    `🎟️ **YEDEK:** ${ev.yedek.length}/${ev.yedekMax}\n` +
+                    `🌙 **BİTİŞ:** <t:${Math.floor(ev.endAt / 1000)}:F> (<t:${Math.floor(ev.endAt / 1000)}:R>)\n` +
+                    `🔑 **ETKİNLİK KODU:** ${ev.status === 'beklemede' ? '`YOK`' : `\`${ev.code}\``}\n\n` +
+                    `🚨 **Süre bitince listedeki kişilerden rol geri alınır.**`,
                 )
                 .setFooter({ text: BRAND })
                 .setTimestamp();
@@ -331,14 +535,15 @@ module.exports = {
             }
             await interaction.deferReply({ ephemeral: true });
             await module.exports.destroyEvent(interaction.client, '🛑 Etkinlik yetkili tarafından iptal edildi.');
-            return interaction.editReply('🛑 Etkinlik iptal edildi — mesaj silindi, tüm perm\'ler geri çekildi.');
+            return interaction.editReply('🛑 Etkinlik iptal edildi — mesaj silindi, roller geri çekildi.');
         }
     },
 
     /* ---------------- Başlatma ---------------- */
     async startEvent(client) {
         const ev = getActive();
-        if (!ev || ev.status !== 'beklemede') return;
+        if (!ev || ev.status === 'bitti') return;
+        if (ev.status === 'basladi') return;
 
         ev.status = 'basladi';
         setActive(ev);
@@ -348,56 +553,85 @@ module.exports = {
             if (!guild) { clearActive(); return; }
 
             await guild.members.fetch().catch(() => { });
-            const role = ev.roleId ? guild.roles.cache.get(ev.roleId) : null;
+            const roleId = ev.roleId || REDZONE_ROLE_ID;
 
-            ev.kadro = ev.kadro.filter(id => guild.members.cache.has(id));
-            ev.yedek = ev.yedek.filter(id => guild.members.cache.has(id));
+            ev.kadro = (ev.kadro || []).filter(id => guild.members.cache.has(id));
+            ev.yedek = (ev.yedek || []).filter(id => guild.members.cache.has(id));
             setActive(ev);
 
             for (const id of [...ev.kadro, ...ev.yedek]) {
                 const member = guild.members.cache.get(id);
                 if (!member) continue;
-                if (role && !member.roles.cache.has(role.id)) {
-                    await member.roles.add(role, 'Etkinlik katılımı').catch(() => { });
+                if (!member.roles.cache.has(roleId)) {
+                    await member.roles.add(roleId, 'Redzone yoklaması başladı').catch(() => { });
                 }
             }
 
-            await updateEmbed(client, ev);
+            await updateEventMessage(client, ev);
 
             const remaining = ev.endAt - Date.now();
-            if (remaining > 0) {
-                setTimeout(() => module.exports.endEvent(client), remaining);
-            } else {
-                setTimeout(() => module.exports.endEvent(client), 1000);
-            }
+            setTimeout(() => module.exports.endEvent(client), Math.max(1000, remaining));
         } catch (e) {
-            console.error('[ETKİNİLİK] Başlatma hatası:', e);
+            console.error('[ETKİNLİK] Başlatma hatası:', e);
         }
     },
 
-    /* ---------------- Kendini imha (gece 12) ---------------- */
+    /* ---------------- Süre bitince ---------------- */
     async endEvent(client) {
         const ev = getActive();
         if (!ev || ev.status === 'bitti' || ev.status === 'iptal') return;
-        await module.exports.destroyEvent(client, null);
+        await module.exports.completeEvent(client);
     },
 
+    // Süre dolunca: listedeki kişilerden rolü al, mesajı "tamamlandı" yap, butonları kilitle
+    async completeEvent(client) {
+        const ev = getActive();
+        if (!ev) return;
+
+        ev.status = 'bitti';
+        setActive(ev);
+
+        try {
+            const guild = client.guilds.cache.get(ev.guildId);
+            const roleId = ev.roleId || REDZONE_ROLE_ID;
+
+            if (guild) {
+                await guild.members.fetch().catch(() => { });
+                const herkes = new Set([...(ev.kadro || []), ...(ev.yedek || [])]);
+                for (const id of herkes) {
+                    const member = guild.members.cache.get(id) || await guild.members.fetch(id).catch(() => null);
+                    if (!member) continue;
+                    if (member.roles.cache.has(roleId)) {
+                        await member.roles.remove(roleId, 'Redzone yoklama süresi bitti')
+                            .catch(error => console.error('[ETKİNLİK] Süre bitince rol alınamadı:', member.user?.tag, error.message));
+                    }
+                }
+            }
+
+            // Mesajı tamamlandı görünümüne çevir (butonlar disabled)
+            await updateEventMessage(client, ev);
+            console.log(`[ETKİNLİK] Yoklama tamamlandı — ${new Set([...(ev.kadro || []), ...(ev.yedek || [])]).size} kişiden rol geri alındı.`);
+        } catch (e) {
+            console.error('[ETKİNLİK] Tamamlama hatası:', e);
+        } finally {
+            clearActive();
+        }
+    },
+
+    /* ---------------- İptal (mesajı sil) ---------------- */
     async destroyEvent(client, customNote) {
         const ev = getActive();
         if (!ev) return;
 
         try {
             const guild = client.guilds.cache.get(ev.guildId);
+            const roleId = ev.roleId || REDZONE_ROLE_ID;
 
-            if (ev.roleId && guild) {
+            if (guild) {
                 await guild.members.fetch().catch(() => { });
-                const role = guild.roles.cache.get(ev.roleId);
-                if (role) {
-                    const holders = guild.members.cache.filter(m => m.roles.cache.has(ev.roleId));
-                    for (const [, member] of holders) {
-                        await member.roles.remove(ev.roleId, 'Etkinlik sona erdi (bitiş saati — kendini imha)').catch(() => { });
-                    }
-                    console.log(`[ETKİNİLİK] ${holders.size} kişiden rol geri çekildi.`);
+                const holders = guild.members.cache.filter(m => m.roles.cache.has(roleId));
+                for (const [, member] of holders) {
+                    await member.roles.remove(roleId, 'Etkinlik iptal edildi').catch(() => { });
                 }
             }
 
@@ -410,17 +644,19 @@ module.exports = {
             }
 
             clearActive();
-            console.log(`[ETKİNİLİK] Etkinlik kendini imha etti.${customNote ? ' (' + customNote + ')' : ''}`);
+            console.log(`[ETKİNLİK] Etkinlik iptal edildi.${customNote ? ` (${customNote})` : ''}`);
         } catch (e) {
-            console.error('[ETKİNİLİK] Kendini imha hatası:', e);
+            console.error('[ETKİNLİK] İptal hatası:', e);
             clearActive();
         }
     },
 
+    /* ---------------- Bot yeniden başlarsa devam ---------------- */
     async resume(client) {
         try {
             const ev = getActive();
             if (!ev) return;
+            if (ev.status === 'bitti' || ev.status === 'iptal') { clearActive(); return; }
 
             const channel = await client.channels.fetch(ev.channelId).catch(() => null);
             if (!channel || !channel.isTextBased()) { clearActive(); return; }
@@ -439,12 +675,12 @@ module.exports = {
 
             if (ev.endAt > now) {
                 setTimeout(() => module.exports.endEvent(client), ev.endAt - now);
-                console.log(`[INFO] Etkinlik devam ettirildi (bitiş: ${new Date(ev.endAt).toLocaleString('tr-TR')}, ${Math.round((ev.endAt - now) / 60000)} dk sonra).`);
+                console.log(`[INFO] Yoklama devam ettirildi (bitiş: ${new Date(ev.endAt).toLocaleString('tr-TR')}, ${Math.round((ev.endAt - now) / 60000)} dk sonra).`);
             } else {
                 module.exports.endEvent(client);
             }
         } catch (e) {
-            console.error('[ETKİNİLİK] Devam ettirme hatası:', e);
+            console.error('[ETKİNLİK] Devam ettirme hatası:', e);
         }
     },
 };
@@ -467,38 +703,15 @@ module.exports.handleMemberLeave = async function (member) {
             ev.kadro.push(promoted);
         }
         setActive(ev);
-        await updateEmbed(member.client, ev, `🚪 <@${member.id}> sunucudan ayrıldı — etkinlik listesinden çıkarıldı.`);
+        await updateEventMessage(member.client, ev, `🚪 <@${member.id}> sunucudan ayrıldı — listeden çıkarıldı.`);
     } catch (e) {
-        console.error('[ETKİNİLİK] Üye çıkış temizliği hatası:', e);
+        console.error('[ETKİNLİK] Üye çıkış temizliği hatası:', e);
     }
 };
 
-/* ---------------- Embed güncelleme yardımcısı ---------------- */
-async function updateEmbed(client, ev, extraLine = null) {
-    try {
-        const channel = await client.channels.fetch(ev.channelId).catch(() => null);
-        if (!channel || !channel.isTextBased()) return;
-        const message = await channel.messages.fetch(ev.messageId).catch(() => null);
-        if (!message) return;
-
-        const guild = message.guild;
-        // Üyeleri cache'e yükle — alfabetik sıralama için gerekli
-        await guild.members.fetch().catch(() => { });
-
-        const { embeds, file } = buildPayload(ev, guild);
-        if (extraLine) {
-            // Not, ana embed'in açıklamasının (liste dahil) altına eklenir
-            const last = embeds[embeds.length - 1];
-            last.setDescription(`${last.data.description ?? ''}\n\n${extraLine}`.slice(0, 4096));
-        }
-
-        // ÖNEMLİ: `attachments` DEĞİL `files` kullanılmalı!
-        // AttachmentBuilder attachments alanına verilirse API 400 döner ve edit sessizce düşer.
-        const payload = { embeds, components: [buildButtons()] };
-        if (file) payload.files = [new AttachmentBuilder(file, { name: 'logo.png' })];
-
-        await message.edit(payload);
-    } catch (e) {
-        console.error('[ETKİNİLİK] Embed güncelleme hatası:', e.message);
-    }
-}
+// Test/doğrulama için
+module.exports.buildPayload = buildPayload;
+module.exports.buildButtons = buildButtons;
+module.exports.dolulukBari = dolulukBari;
+module.exports.emojiFor = emojiFor;
+module.exports.resolveBanner = resolveBanner;
