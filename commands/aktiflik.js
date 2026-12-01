@@ -5,6 +5,7 @@ const {
     ButtonBuilder,
     ButtonStyle,
     AttachmentBuilder,
+    PermissionFlagsBits,
     MessageFlags,
     ContainerBuilder,
     SectionBuilder,
@@ -166,6 +167,37 @@ function isYetkili(interaction) {
     return Boolean(isOwnerUser || isOwnerRole);
 }
 
+/* ---------------- Rol etiketi (bozuk @. çıktısını engeller) ---------------- */
+// Kayıtlı değer; "123456789..." string, Role objesi veya eski kayıtlardan kalan
+// bozuk bir değer olabilir. Her durumda geçerli bir snowflake döndürür.
+function gecerliRolId(deger) {
+    if (!deger) return null;
+    if (typeof deger === 'object' && deger.id) deger = deger.id;
+    const s = String(deger).trim();
+    return /^\d{15,25}$/.test(s) ? s : null;
+}
+
+// ID veya (eski kayıtlarda kalmış) rol adıyla rolü bulur
+function rolBul(guild, deger) {
+    const id = gecerliRolId(deger);
+    if (id) {
+        return guild.roles.cache.get(id)
+            || guild.roles.cache.find(r => r.id === id)
+            || null;
+    }
+    const s = String(deger ?? '').trim();
+    if (!s || !guild) return null;
+    return guild.roles.cache.find(r => r.name.toLowerCase() === s.toLowerCase()) || null;
+}
+
+// Her zaman <@&ROLE_ID> biçiminde doğru etiket üretir
+function rolEtiketi(roleId, guild) {
+    const id = gecerliRolId(roleId);
+    if (!id) return '@everyone';
+    // Rol cache'te olmasa bile doğru mention formatını koru
+    return `<@&${id}>`;
+}
+
 /* ---------------- Kalıcı kayıt (çoklu test destekli) ---------------- */
 function snapshot(test) {
     return {
@@ -173,7 +205,8 @@ function snapshot(test) {
         channelId: test.message?.channel?.id ?? test.channelId,
         guildId: test.guild?.id ?? test.guildId,
         endTime: test.endTime,
-        roleId: test.roleId ?? null,
+        roleId: gecerliRolId(test.roleId),
+        starterId: test.starterId ?? null,
         participants: [...test.participants],
         testMode: Boolean(test.testMode),
     };
@@ -216,7 +249,7 @@ function removeSavedTest(messageId) {
 
 /* ---------------- Görünüm: başlangıç (2. görsel) ---------------- */
 function buildStartView(test) {
-    const mention = test.roleId ? `<@&${test.roleId}>` : '@everyone';
+    const mention = rolEtiketi(test.roleId, test.guild);
     const img = imageParts();
 
     const container = new ContainerBuilder().setAccentColor(0xed4245);
@@ -251,17 +284,20 @@ function buildStartView(test) {
 
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${FOOTER}`));
 
-    // Butonlar container'ın dışında (2. görseldeki gibi kartın altında)
+    // 3 buton — container'ın dışında (kartın altında)
+    // Not: emoji kullanılmadı; uzun etiketlerin tek satıra sığması için
     const row = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
             .setCustomId('aktiflik_confirm')
             .setLabel('ᴀᴋᴛɪғʟɪɢ̆ᴇ ᴋᴀᴛıʟ')
-            .setEmoji('✅')
             .setStyle(ButtonStyle.Success),
         new ButtonBuilder()
             .setCustomId('aktiflik_leave')
             .setLabel('ᴀᴋᴛɪғʟɪᴋᴛᴇɴ ᴀʏʀıʟ')
-            .setEmoji('👋')
+            .setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder()
+            .setCustomId('aktiflik_cancel')
+            .setLabel('ᴀᴋᴛɪғʟɪɢ̆ɪ ɪ̇ᴘᴛᴀʟ ᴇᴛ')
             .setStyle(ButtonStyle.Danger),
     );
 
@@ -270,7 +306,7 @@ function buildStartView(test) {
 
 /* ---------------- Görünüm: bitiş (1. görsel) ---------------- */
 function buildEndView(test) {
-    const mention = test.roleId ? `<@&${test.roleId}>` : '@everyone';
+    const mention = rolEtiketi(test.roleId, test.guild);
     const img = imageParts();
 
     const container = new ContainerBuilder().setAccentColor(0xed4245);
@@ -327,6 +363,69 @@ function buildEndView(test) {
     return { components: [container], files: img.files };
 }
 
+/* ---------------- Görünüm: iptal edildi ---------------- */
+function buildCancelView(test) {
+    const mention = rolEtiketi(test.roleId, test.guild);
+    const img = imageParts();
+
+    const container = new ContainerBuilder().setAccentColor(0x95a5a6);
+
+    const baslik = new TextDisplayBuilder().setContent('### ⛔ AKTİFLİK İPTAL EDİLDİ');
+    if (img.thumbUrl) {
+        container.addSectionComponents(
+            new SectionBuilder()
+                .addTextDisplayComponents(baslik)
+                .setThumbnailAccessory(new ThumbnailBuilder().setURL(img.thumbUrl)),
+        );
+    } else {
+        container.addTextDisplayComponents(baslik);
+    }
+
+    container.addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(
+            `${mention}\n` +
+            `🌐 **HEDEF ROL:** ${mention}\n` +
+            `🕐 **BİTİŞ:** <t:${Math.floor(test.endTime / 1000)}:F>\n` +
+            `👤 **KATILIMCI:** ${test.participants.size} KİŞİ`,
+        ),
+    );
+
+    container.addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(
+            '**AKTİFLİK İPTAL EDİLDİ.** Rol çekilmedi, sonuç logu gönderilmedi.',
+        ),
+    );
+
+    if (img.bannerUrl) {
+        container.addMediaGalleryComponents(
+            new MediaGalleryBuilder().addItems({ media: { url: img.bannerUrl } }),
+        );
+    }
+
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${FOOTER}`));
+
+    // İptalde 3 buton da görünür ama devre dışıdır
+    const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+            .setCustomId('aktiflik_confirm')
+            .setLabel('ᴀᴋᴛɪғʟɪɢ̆ᴇ ᴋᴀᴛıʟ')
+            .setStyle(ButtonStyle.Success)
+            .setDisabled(true),
+        new ButtonBuilder()
+            .setCustomId('aktiflik_leave')
+            .setLabel('ᴀᴋᴛɪғʟɪᴋᴛᴇɴ ᴀʏʀıʟ')
+            .setStyle(ButtonStyle.Secondary)
+            .setDisabled(true),
+        new ButtonBuilder()
+            .setCustomId('aktiflik_cancel')
+            .setLabel('ᴀᴋᴛɪғʟɪɢ̆ɪ ɪ̇ᴘᴛᴀʟ ᴇᴛ')
+            .setStyle(ButtonStyle.Danger)
+            .setDisabled(true),
+    );
+
+    return { components: [container, row], files: img.files };
+}
+
 async function refreshStartMessage(test) {
     try {
         await test.message.edit({ ...buildStartView(test), allowedMentions: { parse: [] } });
@@ -355,13 +454,20 @@ async function testiBaslat(interaction, { testMode, durationMs, roleId, hedefKan
     const test = {
         endTime: Date.now() + durationMs,
         participants: new Set(),
-        roleId: roleId || null,
+        roleId: gecerliRolId(roleId),
+        starterId: interaction.user.id,
         message: null,
         guild: interaction.guild,
         testMode: Boolean(testMode),
+        timer: null,
     };
 
     const view = buildStartView(test);
+
+    // Rol mention'ı dışında ping yok; rolsüz testte @everyone pingi de engellenir
+    const allowedMentions = test.roleId && !test.testMode
+        ? { roles: [test.roleId] }
+        : { parse: [] };
 
     let message;
     if (!hedefKanal || hedefKanal.id === interaction.channelId) {
@@ -369,11 +475,13 @@ async function testiBaslat(interaction, { testMode, durationMs, roleId, hedefKan
             ...view,
             fetchReply: true,
             flags: MessageFlags.IsComponentsV2,
+            allowedMentions,
         });
     } else {
         message = await hedefKanal.send({
             ...view,
             flags: MessageFlags.IsComponentsV2,
+            allowedMentions,
         });
         await interaction.reply({
             content: `✅ Aktiflik testi ${hedefKanal} kanalında başlatıldı.`,
@@ -385,8 +493,8 @@ async function testiBaslat(interaction, { testMode, durationMs, roleId, hedefKan
     activeTests.set(message.id, test);
     saveTest(test);
 
-    // Süre bitince otomatik bitiş
-    setTimeout(() => {
+    // Süre bitince otomatik bitiş (iptal edilirse zamanlayıcı temizlenir)
+    test.timer = setTimeout(() => {
         endActivityTest(message.id).catch(error => {
             console.error('[aktiflik] otomatik bitiş hatası:', error);
         });
@@ -508,7 +616,7 @@ async function sendResultLog(test, data) {
             return;
         }
 
-        const mention = data.role ? `<@&${data.role.id}>` : '@everyone';
+        const mention = rolEtiketi(data.role?.id ?? test.roleId, test.guild);
         const ozet = new EmbedBuilder()
             .setColor(test.testMode ? '#5865F2' : '#2ecc71')
             .setTitle(baslik)
@@ -627,11 +735,11 @@ module.exports = {
                 clearImages();
             }
 
-            // Hedef rol: komutta seçildiyse o, yoksa ekip rolü
+            // Hedef rol: komutta seçildiyse o, yoksa ekip rolü (ID her zaman normalize edilir)
             const hedefRol = interaction.options.getRole('rol');
-            const roleId = hedefRol && hedefRol.id !== interaction.guild.id
-                ? hedefRol.id
-                : (config.memberRoleId || null);
+            const roleId = (hedefRol && hedefRol.id !== interaction.guild.id ? gecerliRolId(hedefRol.id) : null)
+                || rolBul(interaction.guild, config.memberRoleId)?.id
+                || gecerliRolId(config.memberRoleId);
 
             return testiBaslat(interaction, { testMode: false, durationMs, roleId });
 
@@ -692,9 +800,9 @@ module.exports.executeTest = async (interaction) => {
 
         // Rol sadece görüntüleme amaçlı; test bitince rol çekilmez
         const hedefRol = interaction.options.getRole('rol');
-        const roleId = hedefRol && hedefRol.id !== interaction.guild.id
-            ? hedefRol.id
-            : (config.memberRoleId || null);
+        const roleId = (hedefRol && hedefRol.id !== interaction.guild.id ? gecerliRolId(hedefRol.id) : null)
+            || rolBul(interaction.guild, config.memberRoleId)?.id
+            || gecerliRolId(config.memberRoleId);
 
         await testiBaslat(interaction, { testMode: true, durationMs, roleId, hedefKanal });
     } catch (error) {
@@ -714,6 +822,11 @@ async function endActivityTest(messageId, cancelled = false) {
     if (!test || test.ending) return;
     test.ending = true;
 
+    if (test.timer) {
+        clearTimeout(test.timer);
+        test.timer = null;
+    }
+
     try {
         // 1) Ana mesajı bitiş tasarımına çevir
         if (test.message) {
@@ -725,8 +838,8 @@ async function endActivityTest(messageId, cancelled = false) {
         }
 
         if (!cancelled) {
-            // 2) Hedef role sahip üyeleri topla
-            const targetRoleId = test.roleId || config.memberRoleId;
+            // 2) Hedef role sahip üyeleri topla (başlangıçtaki roleId ile birebir aynı)
+            const targetRoleId = gecerliRolId(test.roleId) || gecerliRolId(config.memberRoleId);
             const role = targetRoleId
                 ? (test.guild.roles.cache.get(targetRoleId) || await test.guild.roles.fetch(targetRoleId).catch(() => null))
                 : null;
@@ -790,13 +903,19 @@ module.exports.resumeTests = async (client) => {
             const test = {
                 endTime: s.endTime,
                 participants: new Set(s.participants || []),
-                roleId: s.roleId || config.memberRoleId || null,
+                roleId: rolBul(guild, s.roleId)?.id
+                    || gecerliRolId(s.roleId)
+                    || rolBul(guild, config.memberRoleId)?.id
+                    || gecerliRolId(config.memberRoleId),
+                starterId: s.starterId ?? null,
                 message,
                 guild,
                 testMode: Boolean(s.testMode),
+                timer: null,
             };
 
             activeTests.set(s.messageId, test);
+            saveTest(test); // roleId/starterId normalize edilmiş haliyle kaydet
 
             const remaining = s.endTime - Date.now();
             if (remaining <= 0) {
@@ -805,7 +924,7 @@ module.exports.resumeTests = async (client) => {
                 continue;
             }
 
-            setTimeout(() => {
+            test.timer = setTimeout(() => {
                 endActivityTest(s.messageId).catch(error => {
                     console.error('[aktiflik] devam eden test bitirilemedi:', error);
                 });
@@ -818,6 +937,25 @@ module.exports.resumeTests = async (client) => {
         }
     }
 };
+
+/* ---------------- İptal et ---------------- */
+async function iptalEt(test) {
+    test.ending = true;
+
+    if (test.timer) {
+        clearTimeout(test.timer);
+        test.timer = null;
+    }
+
+    try {
+        await test.message.edit({ ...buildCancelView(test), allowedMentions: { parse: [] } });
+    } catch (error) {
+        console.error('[aktiflik] iptal mesajı düzenlenemedi:', error.message);
+    }
+
+    activeTests.delete(test.message.id);
+    removeSavedTest(test.message.id);
+}
 
 /* ---------------- Butonlar ---------------- */
 module.exports.handleButton = async (interaction) => {
@@ -833,18 +971,29 @@ module.exports.handleButton = async (interaction) => {
             });
         }
 
-        /* --------- Testi iptal et (sadece yetkililer) --------- */
+        /* --------- Testi iptal et (sadece başlatan kişi veya yönetici) --------- */
         if (id === 'aktiflik_cancel') {
-            if (!isYetkili(interaction)) {
+            const adminMi = interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)
+                || interaction.member?.permissions?.has(PermissionFlagsBits.Administrator);
+            const yetkili = interaction.user.id === test.starterId || adminMi;
+
+            if (!yetkili) {
                 return interaction.reply({
-                    content: '❌ Bu butonu sadece **yetkililer** kullanabilir!',
+                    content: '❌ Bu butonu yalnızca **testi başlatan kişi** veya **yöneticiler** kullanabilir!',
+                    flags: MessageFlags.Ephemeral,
+                });
+            }
+
+            if (test.ending) {
+                return interaction.reply({
+                    content: '⚠️ Test zaten bitiriliyor, iptal edilemez.',
                     flags: MessageFlags.Ephemeral,
                 });
             }
 
             await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-            await endActivityTest(interaction.message.id, true);
-            return interaction.editReply('⛔ Aktiflik testi iptal edildi. (Rol çekilmedi)');
+            await iptalEt(test);
+            return interaction.editReply('⛔ Aktiflik testi iptal edildi. Rol çekilmedi, log gönderilmedi.');
         }
 
         /* --------- Katılımdan ayrıl --------- */
@@ -897,3 +1046,4 @@ module.exports.handleButton = async (interaction) => {
 // Test/doğrulama için görünüm üreticileri
 module.exports.buildStartView = buildStartView;
 module.exports.buildEndView = buildEndView;
+module.exports.buildCancelView = buildCancelView;
