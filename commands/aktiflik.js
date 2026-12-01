@@ -26,6 +26,10 @@ const AKTIFLIK_FILE = path.join(__dirname, '../data/aktiflik.json');
 const DATA_DIR = path.join(__dirname, '../data');
 const IMAGE_PREFIX = 'aktiflik-resim'; // data/aktiflik-resim.png gibi saklanır
 const WIDE_SUFFIX = '-genis'; // kırpılmış geniş versiyon: aktiflik-resim-genis.png
+const BANNER_SUFFIX = '-banner'; // büyütülmüş banner: aktiflik-resim-banner.png
+// Banner'ı mevcut haline göre bu oranda büyütür (yükseklik + içerik zoom).
+// Değeri artırırsan banner daha da büyür; 1.0 = mevcut boyut.
+const BANNER_ZOOM = 1.18;
 
 const FOOTER = config.footer?.text || 'Gxrkan';
 
@@ -128,6 +132,33 @@ function cropPadding(buf) {
     }
 }
 
+// Banner'ı daha büyük göstermek için: genişliği bir miktar kırpıp yüksekliği
+// koruyarak en/boy oranını değiştirir. Discord görseli container genişliğine
+// oturttuğu için bu işlem banner'ın ekranda daha yüksek ve içeriğin daha
+// belirgin görünmesini sağlar (thumbnail etkilenmez).
+function enlargeBanner(buf) {
+    try {
+        const img = new Image();
+        img.src = buf;
+        const w = img.width;
+        const h = img.height;
+        if (!w || !h || w * h > 8000000) return null;
+
+        const outW = Math.max(1, Math.round(w / BANNER_ZOOM));
+        const outH = h;
+
+        const canvas = createCanvas(outW, outH);
+        const ctx = canvas.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        // Görseli outW genişliğine sığdırıp ortadan kırp (yanlardan ~%8)
+        ctx.drawImage(img, Math.round((outW - w) / 2), 0, w, h);
+        return canvas.toBuffer('image/png');
+    } catch {
+        return null;
+    }
+}
+
 // Orijinal resmi bulur (küçük köşe logosu bunu kullanır)
 function findImageFile() {
     try {
@@ -162,15 +193,39 @@ function getWideImageFile() {
     return null;
 }
 
-// Thumbnail (küçük köşe logosu) + banner (büyük görsel) + gönderilecek dosyalar
+// Büyütülmüş banner dosyasını üretir/döndürür. Kaynak değişmediyse cache'lenmiş
+// dosyayı kullanır; GIF'lerde animasyon bozulmasın diye işlem yapmaz.
+function getBannerFile() {
+    const base = getWideImageFile() || findImageFile();
+    if (!base) return null;
+
+    const ext = base.slice(base.lastIndexOf('.') + 1).toLowerCase();
+    if (ext === 'gif') return base; // animasyonu koru
+
+    const dest = path.join(DATA_DIR, `${IMAGE_PREFIX}${BANNER_SUFFIX}.png`);
+    try {
+        const kaynakTarih = fs.statSync(base).mtimeMs;
+        if (fs.existsSync(dest) && fs.statSync(dest).mtimeMs >= kaynakTarih) return dest;
+
+        const output = enlargeBanner(fs.readFileSync(base));
+        if (!output) return base;
+        fs.writeFileSync(dest, output);
+        return dest;
+    } catch {
+        return base;
+    }
+}
+
+// Thumbnail (küçük köşe logosu) + büyütülmüş banner + gönderilecek dosyalar
 function imageParts() {
     const original = findImageFile();
-    const wide = getWideImageFile();
-    const banner = wide || original;
+    const banner = getBannerFile() || getWideImageFile() || original;
 
     const files = [];
     if (original) files.push(new AttachmentBuilder(original, { name: path.basename(original) }));
-    if (wide && wide !== original) files.push(new AttachmentBuilder(wide, { name: path.basename(wide) }));
+    if (banner && banner !== original) {
+        files.push(new AttachmentBuilder(banner, { name: path.basename(banner) }));
+    }
 
     return {
         thumbUrl: original ? `attachment://${path.basename(original)}` : null,
@@ -183,7 +238,7 @@ function clearImages() {
     croppedFiles.clear();
     try {
         for (const n of fs.readdirSync(DATA_DIR)) {
-            if (n.startsWith(`${IMAGE_PREFIX}.`) || n.startsWith(`${IMAGE_PREFIX}${WIDE_SUFFIX}`)) {
+            if (n.startsWith(`${IMAGE_PREFIX}.`) || n.startsWith(`${IMAGE_PREFIX}${WIDE_SUFFIX}`) || n.startsWith(`${IMAGE_PREFIX}${BANNER_SUFFIX}`)) {
                 fs.unlinkSync(path.join(DATA_DIR, n));
             }
         }
@@ -218,32 +273,37 @@ function isYetkili(interaction) {
     return Boolean(isOwnerUser || isOwnerRole);
 }
 
-/* ---------------- Rol etiketi (bozuk @. çıktısını engeller) ---------------- */
-// Kayıtlı değer; "123456789..." string, Role objesi veya eski kayıtlardan kalan
-// bozuk bir değer olabilir. Her durumda geçerli bir snowflake döndürür.
+/* ---------------- Rol etiketi (bozuk @. / @! çıktısını engeller) ---------------- */
+// Kayıtlı değer; "123456789..." string, Role objesi, "<@&123...>" mention'ı
+// veya eski kayıtlardan kalan bozuk bir değer olabilir. Her durumda geçerli
+// bir snowflake döndürür (yoksa null).
 function gecerliRolId(deger) {
     if (!deger) return null;
     if (typeof deger === 'object' && deger.id) deger = deger.id;
     const s = String(deger).trim();
-    return /^\d{15,25}$/.test(s) ? s : null;
+    if (/^\d{15,25}$/.test(s)) return s;
+    const m = s.match(/^<@&(\d{15,25})>$/); // kaydedilmiş rol mention'ı
+    return m ? m[1] : null;
 }
 
 // ID veya (eski kayıtlarda kalmış) rol adıyla rolü bulur
 function rolBul(guild, deger) {
+    const cache = guild?.roles?.cache;
+    if (!cache) return null;
     const id = gecerliRolId(deger);
     if (id) {
-        return guild.roles.cache.get(id)
-            || guild.roles.cache.find(r => r.id === id)
-            || null;
+        return cache.get(id) || cache.find(r => r.id === id) || null;
     }
     const s = String(deger ?? '').trim();
-    if (!s || !guild) return null;
-    return guild.roles.cache.find(r => r.name.toLowerCase() === s.toLowerCase()) || null;
+    if (!s) return null;
+    return cache.find(r => r.name.toLowerCase() === s.toLowerCase()) || null;
 }
 
-// Her zaman <@&ROLE_ID> biçiminde doğru etiket üretir
+// Her zaman <@&ROLE_ID> biçiminde doğru etiket üretir.
+// Önce geçerli ID, yoksa guild içinde rol adıyla çözümleme yapılır.
 function rolEtiketi(roleId, guild) {
-    const id = gecerliRolId(roleId);
+    let id = gecerliRolId(roleId);
+    if (!id) id = rolBul(guild, roleId)?.id || null;
     if (!id) return '@everyone';
     // Rol cache'te olmasa bile doğru mention formatını koru
     return `<@&${id}>`;
