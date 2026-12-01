@@ -175,6 +175,7 @@ function snapshot(test) {
         endTime: test.endTime,
         roleId: test.roleId ?? null,
         participants: [...test.participants],
+        testMode: Boolean(test.testMode),
     };
 }
 
@@ -334,6 +335,66 @@ async function refreshStartMessage(test) {
     }
 }
 
+/* ---------------- Başlatma yardımcıları ---------------- */
+function sureCoz(input) {
+    const m = String(input ?? '').trim().match(/^(\d+)\s*([hdms])$/i);
+    if (!m) return null;
+    const amount = parseInt(m[1], 10);
+    if (!Number.isFinite(amount) || amount <= 0) return null;
+
+    switch (m[2].toLowerCase()) {
+        case 'h': return amount * 60 * 60 * 1000;
+        case 'd': return amount * 24 * 60 * 60 * 1000;
+        case 'm': return amount * 60 * 1000;
+        case 's': return amount * 1000;
+        default: return null;
+    }
+}
+
+async function testiBaslat(interaction, { testMode, durationMs, roleId, hedefKanal }) {
+    const test = {
+        endTime: Date.now() + durationMs,
+        participants: new Set(),
+        roleId: roleId || null,
+        message: null,
+        guild: interaction.guild,
+        testMode: Boolean(testMode),
+    };
+
+    const view = buildStartView(test);
+
+    let message;
+    if (!hedefKanal || hedefKanal.id === interaction.channelId) {
+        message = await interaction.reply({
+            ...view,
+            fetchReply: true,
+            flags: MessageFlags.IsComponentsV2,
+        });
+    } else {
+        message = await hedefKanal.send({
+            ...view,
+            flags: MessageFlags.IsComponentsV2,
+        });
+        await interaction.reply({
+            content: `✅ Aktiflik testi ${hedefKanal} kanalında başlatıldı.`,
+            flags: MessageFlags.Ephemeral,
+        });
+    }
+
+    test.message = message;
+    activeTests.set(message.id, test);
+    saveTest(test);
+
+    // Süre bitince otomatik bitiş
+    setTimeout(() => {
+        endActivityTest(message.id).catch(error => {
+            console.error('[aktiflik] otomatik bitiş hatası:', error);
+        });
+    }, durationMs);
+
+    return message;
+}
+
 /* ---------------- Log yardımcıları ---------------- */
 function sleep(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
@@ -417,25 +478,41 @@ async function rolleriCek(guild, role, uyeler) {
 
 async function sendResultLog(test, data) {
     try {
-        const logData = JSON.parse(fs.readFileSync(path.join(__dirname, '../data/log.json'), 'utf8'));
-        const kanalId = logData['zraktiflik-log'] || logData['zrmember-log'] || logData['zrgiris-log'];
-        if (!kanalId) {
-            console.log('[aktiflik] log kanalı tanımlı değil (zraktiflik-log / zrmember-log)');
-            return;
+        let kanal = null;
+        let baslik = '📋 AKTİFLİK TESTİ SONUCU';
+        let aciklama = 'AKTIFLIK TESTI TAMAMLANDI. SONUC LOGU ASAGIDADIR.';
+
+        if (test.testMode) {
+            // Test modunda log, testin yapıldığı kanala gider; gerçek log kanalı kirlenmez
+            kanal = test.message?.channel || null;
+            baslik = '🧪 AKTİFLİK TESTİ SONUCU (TEST MODU)';
+            aciklama = 'TEST MODU — ROL ÇEKİLMEDİ. BU MESAJ SADECE ÖNİZLEMEDİR.';
+        } else {
+            const logData = JSON.parse(fs.readFileSync(path.join(__dirname, '../data/log.json'), 'utf8'));
+            const kanalId = logData['zraktiflik-log'] || logData['zrmember-log'] || logData['zrgiris-log'];
+            if (!kanalId) {
+                console.log('[aktiflik] log kanalı tanımlı değil (zraktiflik-log / zrmember-log)');
+                return;
+            }
+
+            kanal = test.guild.channels.cache.get(kanalId)
+                || await test.guild.channels.fetch(kanalId).catch(() => null);
+            if (!kanal?.isTextBased()) {
+                console.log('[aktiflik] log kanalı bulunamadı:', kanalId);
+                return;
+            }
         }
 
-        const kanal = test.guild.channels.cache.get(kanalId)
-            || await test.guild.channels.fetch(kanalId).catch(() => null);
         if (!kanal?.isTextBased()) {
-            console.log('[aktiflik] log kanalı bulunamadı:', kanalId);
+            console.log('[aktiflik] log gönderilecek kanal bulunamadı');
             return;
         }
 
         const mention = data.role ? `<@&${data.role.id}>` : '@everyone';
         const ozet = new EmbedBuilder()
-            .setColor('#2ecc71')
-            .setTitle('📋 AKTİFLİK TESTİ SONUCU')
-            .setDescription('AKTIFLIK TESTI TAMAMLANDI. SONUC LOGU ASAGIDADIR.')
+            .setColor(test.testMode ? '#5865F2' : '#2ecc71')
+            .setTitle(baslik)
+            .setDescription(aciklama)
             .addFields(
                 { name: '🎯 Hedef Rol', value: mention, inline: true },
                 { name: '🕐 Bitiş', value: `<t:${Math.floor(test.endTime / 1000)}:F>`, inline: true },
@@ -446,6 +523,10 @@ async function sendResultLog(test, data) {
             )
             .setFooter({ text: FOOTER })
             .setTimestamp();
+
+        if (test.testMode) {
+            ozet.addFields({ name: '🧪 Mod', value: 'Test — rol çekilmedi, gerçek log kanalına gönderilmedi.' });
+        }
 
         if (data.basarisizlar.length) {
             ozet.addFields({ name: '⚠️ Rolü Alınamayan', value: `${data.basarisizlar.length} kişi (detay aşağıda)` });
@@ -509,25 +590,12 @@ module.exports = {
             }
 
             const timeInput = interaction.options.getString('süre');
-
-            // Süre parsing - saniye desteği eklendi
-            const timeMatch = timeInput.match(/^(\d+)([hdms])$/i);
-            if (!timeMatch) {
+            const durationMs = sureCoz(timeInput);
+            if (!durationMs) {
                 return interaction.reply({
                     content: '❌ Geçersiz süre formatı! Örnek: `1h`, `2d`, `30m`, `10s`',
                     flags: MessageFlags.Ephemeral,
                 });
-            }
-
-            const amount = parseInt(timeMatch[1]);
-            const unit = timeMatch[2].toLowerCase();
-
-            let durationMs;
-            switch (unit) {
-                case 'h': durationMs = amount * 60 * 60 * 1000; break;
-                case 'd': durationMs = amount * 24 * 60 * 60 * 1000; break;
-                case 'm': durationMs = amount * 60 * 1000; break;
-                case 's': durationMs = amount * 1000; break;
             }
 
             // Minimum 1 dakika, max 2 gün kontrolü
@@ -559,39 +627,13 @@ module.exports = {
                 clearImages();
             }
 
-            const endTime = Date.now() + durationMs;
-
             // Hedef rol: komutta seçildiyse o, yoksa ekip rolü
             const hedefRol = interaction.options.getRole('rol');
             const roleId = hedefRol && hedefRol.id !== interaction.guild.id
                 ? hedefRol.id
                 : (config.memberRoleId || null);
 
-            const test = {
-                endTime,
-                participants: new Set(),
-                roleId,
-                message: null,
-                guild: interaction.guild,
-            };
-
-            const view = buildStartView(test);
-            const message = await interaction.reply({
-                ...view,
-                fetchReply: true,
-                flags: MessageFlags.IsComponentsV2,
-            });
-
-            test.message = message;
-            activeTests.set(message.id, test);
-            saveTest(test);
-
-            // Süre bitince otomatik bitiş
-            setTimeout(() => {
-                endActivityTest(message.id).catch(error => {
-                    console.error('[aktiflik] otomatik bitiş hatası:', error);
-                });
-            }, durationMs);
+            return testiBaslat(interaction, { testMode: false, durationMs, roleId });
 
         } catch (error) {
             console.error('Aktiflik komutu hatası:', error);
@@ -603,6 +645,67 @@ module.exports = {
             }
         }
     },
+};
+
+/* ---------------- Test modu komutu ---------------- */
+module.exports.executeTest = async (interaction) => {
+    try {
+        if (!isYetkili(interaction)) {
+            return interaction.reply({
+                content: '❌ Bu komutu sadece **Boss** rolüne sahip kullanıcılar kullanabilir!',
+                flags: MessageFlags.Ephemeral,
+            });
+        }
+
+        const sureInput = interaction.options.getString('süre') || '30s';
+        const durationMs = sureCoz(sureInput);
+        if (!durationMs) {
+            return interaction.reply({
+                content: '❌ Geçersiz süre formatı! Örnek: `30s`, `1m`, `5m`',
+                flags: MessageFlags.Ephemeral,
+            });
+        }
+
+        // Test modu: 10 saniye - 1 saat
+        if (durationMs < 10 * 1000 || durationMs > 60 * 60 * 1000) {
+            return interaction.reply({
+                content: '❌ Test süresi 10 saniye ile 1 saat arasında olmalıdır!',
+                flags: MessageFlags.Ephemeral,
+            });
+        }
+
+        const hedefKanal = interaction.options.getChannel('kanal') || interaction.channel;
+        if (!hedefKanal || !hedefKanal.isTextBased?.()) {
+            return interaction.reply({
+                content: '❌ Test sadece metin kanallarında başlatılabilir!',
+                flags: MessageFlags.Ephemeral,
+            });
+        }
+
+        const izinler = hedefKanal.permissionsFor?.(interaction.guild.members.me);
+        if (izinler && !izinler.has('SendMessages')) {
+            return interaction.reply({
+                content: `❌ Botun ${hedefKanal} kanalında **Mesaj Gönder** yetkisi yok!`,
+                flags: MessageFlags.Ephemeral,
+            });
+        }
+
+        // Rol sadece görüntüleme amaçlı; test bitince rol çekilmez
+        const hedefRol = interaction.options.getRole('rol');
+        const roleId = hedefRol && hedefRol.id !== interaction.guild.id
+            ? hedefRol.id
+            : (config.memberRoleId || null);
+
+        await testiBaslat(interaction, { testMode: true, durationMs, roleId, hedefKanal });
+    } catch (error) {
+        console.error('Aktiflik test modu hatası:', error);
+        if (!interaction.replied) {
+            interaction.reply({
+                content: '❌ Test başlatılamadı!',
+                flags: MessageFlags.Ephemeral,
+            }).catch(() => { });
+        }
+    }
 };
 
 /* ---------------- Testi bitir ---------------- */
@@ -644,14 +747,16 @@ async function endActivityTest(messageId, cancelled = false) {
                     else katilmayanlar.push(member.id);
                 }
 
-                // 3) Katılmayanlardan rolü çek (hatalarda durmadan devam et)
-                const hedefUyeler = katilmayanlar
-                    .map(id => members.get(id))
-                    .filter(Boolean);
+                // 3) Katılmayanlardan rolü çek (test modunda çekilmez, hatalarda durmadan devam et)
+                if (!test.testMode) {
+                    const hedefUyeler = katilmayanlar
+                        .map(id => members.get(id))
+                        .filter(Boolean);
 
-                const sonuc = await rolleriCek(test.guild, role, hedefUyeler);
-                alinanlar = sonuc.alinanlar;
-                basarisizlar = sonuc.basarisizlar;
+                    const sonuc = await rolleriCek(test.guild, role, hedefUyeler);
+                    alinanlar = sonuc.alinanlar;
+                    basarisizlar = sonuc.basarisizlar;
+                }
             }
 
             // 4) Log kanalına iki listeli sonuç raporu gönder
@@ -688,6 +793,7 @@ module.exports.resumeTests = async (client) => {
                 roleId: s.roleId || config.memberRoleId || null,
                 message,
                 guild,
+                testMode: Boolean(s.testMode),
             };
 
             activeTests.set(s.messageId, test);
