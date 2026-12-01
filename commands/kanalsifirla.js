@@ -63,7 +63,7 @@ function kanalAyarlari(kanal) {
 }
 
 /* ---------------- Sil + yeniden oluştur ---------------- */
-async function kanaliSifirla(kanal, sebep) {
+async function kanaliSifirla(kanal, sebep, kullaniciId) {
     const guild = kanal.guild;
     const ayarlar = kanalAyarlari(kanal);
     const konum = kanal.rawPosition ?? kanal.position ?? 0;
@@ -84,6 +84,15 @@ async function kanaliSifirla(kanal, sebep) {
     try {
         await yeni.setPosition(konum, { reason: sebep });
     } catch (_) { }
+
+    // Yeni kanala, yenileyen kişiyi etiketleyen small-caps bilgi mesajı
+    if (kullaniciId && yeni.isTextBased?.()) {
+        const bilgi =
+            `<@${kullaniciId}> ᴋᴀɴᴀʟı ʏᴇɴɪʟᴇɴᴅɪ. ɪ̇ᴢɪ̇ɴʟᴇʀ, ᴋᴏɴᴜ ᴠᴇ ᴀʏᴀʀʟᴀʀ ᴀʏɴı ᴋᴀʟᴅı.`;
+        await yeni.send({ content: bilgi }).catch((error) => {
+            console.error('[kanalsifirla] bilgi mesajı gönderilemedi:', error.message);
+        });
+    }
 
     console.log(`[kanalsifirla] ${ayarlar.name} (${eskiId}) -> yeni ${yeni.id} | silindi: ${silindi}`);
     return { yeni, silindi, eskiId, ayarlar };
@@ -156,7 +165,7 @@ module.exports = {
         if (onay) {
             await interaction.deferReply({ flags: MessageFlags.Ephemeral });
             try {
-                const sonuc = await kanaliSifirla(kanal, `${interaction.user.tag} | /kanalsifirla`);
+                const sonuc = await kanaliSifirla(kanal, `${interaction.user.tag} | /kanalsifirla`, interaction.user.id);
                 return interaction.editReply({ embeds: [sonucEmbed(sonuc.yeni, sonuc)] }).catch(() => { });
             } catch (error) {
                 console.error('[kanalsifirla] hata:', error);
@@ -203,7 +212,7 @@ module.exports = {
         }
 
         try {
-            const sonuc = await kanaliSifirla(kanal, `${interaction.user.tag} | /kanalsifirla`);
+            const sonuc = await kanaliSifirla(kanal, `${interaction.user.tag} | /kanalsifirla`, interaction.user.id);
             return interaction.editReply({ embeds: [sonucEmbed(sonuc.yeni, sonuc)], components: [] }).catch(() => { });
         } catch (error) {
             console.error('[kanalsifirla] hata:', error);
