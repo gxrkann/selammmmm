@@ -1,17 +1,32 @@
-const { SlashCommandBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, AttachmentBuilder, PermissionFlagsBits } = require('discord.js');
+const {
+    SlashCommandBuilder,
+    EmbedBuilder,
+    ActionRowBuilder,
+    ButtonBuilder,
+    ButtonStyle,
+    AttachmentBuilder,
+    MessageFlags,
+    ContainerBuilder,
+    SectionBuilder,
+    TextDisplayBuilder,
+    ThumbnailBuilder,
+    MediaGalleryBuilder,
+} = require('discord.js');
 const { Image, createCanvas } = require('canvas');
 const fs = require('fs');
 const path = require('path');
 const config = require('../config.json');
 
-// Aktiflik testlerini saklamak için Map
+// Aktiflik testlerini saklamak için Map (birden fazla test aynı anda çalışabilir)
 const activeTests = new Map();
 
-// Kalıcı kayıt (bot yeniden başlarsa test devam etsin)
+// Kalıcı kayıt (bot yeniden başlarsa testler kaldığı yerden devam eder)
 const AKTIFLIK_FILE = path.join(__dirname, '../data/aktiflik.json');
 const DATA_DIR = path.join(__dirname, '../data');
 const IMAGE_PREFIX = 'aktiflik-resim'; // data/aktiflik-resim.png gibi saklanır
 const WIDE_SUFFIX = '-genis'; // kırpılmış geniş versiyon: aktiflik-resim-genis.png
+
+const FOOTER = config.footer?.text || 'Gxrkan';
 
 /* ---------------- Test resmi (bot dosyalarına kayıt) ---------------- */
 const croppedFiles = new Set(); // hangi orijinal için geniş versiyon hesaplandı
@@ -95,19 +110,21 @@ function getWideImageFile() {
     return null;
 }
 
-// Embed'e büyük resim (tam çerçeve) + küçük köçe logosunu takar, gönderilecek dosyaları döndürür
-function buildImagePayload(embed) {
+// Thumbnail (küçük köşe logosu) + banner (büyük görsel) + gönderilecek dosyalar
+function imageParts() {
     const original = findImageFile();
     const wide = getWideImageFile();
-    const bigFile = wide || original;
-
-    if (original) embed.setThumbnail(`attachment://${path.basename(original)}`);
-    if (bigFile) embed.setImage(`attachment://${path.basename(bigFile)}`);
+    const banner = wide || original;
 
     const files = [];
     if (original) files.push(new AttachmentBuilder(original, { name: path.basename(original) }));
     if (wide && wide !== original) files.push(new AttachmentBuilder(wide, { name: path.basename(wide) }));
-    return files;
+
+    return {
+        thumbUrl: original ? `attachment://${path.basename(original)}` : null,
+        bannerUrl: banner ? `attachment://${path.basename(banner)}` : null,
+        files,
+    };
 }
 
 function clearImages() {
@@ -149,91 +166,313 @@ function isYetkili(interaction) {
     return Boolean(isOwnerUser || isOwnerRole);
 }
 
-/* ---------------- Kalıcı kayıt ---------------- */
-function saveTest(test) {
+/* ---------------- Kalıcı kayıt (çoklu test destekli) ---------------- */
+function snapshot(test) {
+    return {
+        messageId: test.message?.id,
+        channelId: test.message?.channel?.id ?? test.channelId,
+        guildId: test.guild?.id ?? test.guildId,
+        endTime: test.endTime,
+        roleId: test.roleId ?? null,
+        participants: [...test.participants],
+    };
+}
+
+function loadTests() {
     try {
-        fs.writeFileSync(AKTIFLIK_FILE, JSON.stringify({
-            messageId: test.message.id,
-            channelId: test.message.channel.id,
-            endTime: test.endTime,
-            roleId: test.roleId ?? null,
-            participants: [...test.participants],
-        }, null, 2), 'utf8');
+        if (!fs.existsSync(AKTIFLIK_FILE)) return [];
+        const parsed = JSON.parse(fs.readFileSync(AKTIFLIK_FILE, 'utf8'));
+        if (Array.isArray(parsed?.tests)) return parsed.tests.filter(t => t && t.messageId);
+        if (parsed?.messageId) return [parsed]; // eski tek-test formatı
+        return [];
+    } catch {
+        return [];
+    }
+}
+
+function writeTests(tests) {
+    try {
+        if (!tests.length) {
+            if (fs.existsSync(AKTIFLIK_FILE)) fs.unlinkSync(AKTIFLIK_FILE);
+            return;
+        }
+        fs.writeFileSync(AKTIFLIK_FILE, JSON.stringify({ tests }, null, 2), 'utf8');
     } catch (error) {
         console.error('Aktiflik testi kaydedilemedi:', error.message);
     }
 }
 
-function loadTest() {
-    try {
-        if (!fs.existsSync(AKTIFLIK_FILE)) return null;
-        return JSON.parse(fs.readFileSync(AKTIFLIK_FILE, 'utf8'));
-    } catch {
-        return null;
+function saveTest(test) {
+    if (!test?.message?.id) return;
+    const tests = loadTests().filter(t => t.messageId !== test.message.id);
+    tests.push(snapshot(test));
+    writeTests(tests);
+}
+
+function removeSavedTest(messageId) {
+    writeTests(loadTests().filter(t => t.messageId !== messageId));
+}
+
+/* ---------------- Görünüm: başlangıç (2. görsel) ---------------- */
+function buildStartView(test) {
+    const mention = test.roleId ? `<@&${test.roleId}>` : '@everyone';
+    const img = imageParts();
+
+    const container = new ContainerBuilder().setAccentColor(0xed4245);
+
+    const baslik = new TextDisplayBuilder().setContent('### 🎯 AKTİFLİK TESTİ');
+    if (img.thumbUrl) {
+        container.addSectionComponents(
+            new SectionBuilder()
+                .addTextDisplayComponents(baslik)
+                .setThumbnailAccessory(new ThumbnailBuilder().setURL(img.thumbUrl)),
+        );
+    } else {
+        container.addTextDisplayComponents(baslik);
     }
-}
 
-function clearTest() {
-    try {
-        if (fs.existsSync(AKTIFLIK_FILE)) fs.unlinkSync(AKTIFLIK_FILE);
-    } catch { /* yoksay */ }
-}
-
-/* ---------------- Butonlar ---------------- */
-function buildStartButtons() {
-    return new ActionRowBuilder()
-        .addComponents(
-            new ButtonBuilder()
-                .setCustomId('aktiflik_confirm')
-                .setLabel('ᴀᴋᴛɪғʟɪɢ̆ᴇ ᴋᴀᴛıʟ')
-                .setEmoji('✅')
-                .setStyle(ButtonStyle.Success),
-            new ButtonBuilder()
-                .setCustomId('aktiflik_cancel')
-                .setLabel('ɪ̇ᴘᴛᴀʟ ᴇᴛ')
-                .setEmoji('⛔')
-                .setStyle(ButtonStyle.Danger),
-        );
-}
-
-function buildEndButtons() {
-    return new ActionRowBuilder()
-        .addComponents(
-            new ButtonBuilder()
-                .setCustomId('aktiflik_finished')
-                .setLabel('ᴀᴋᴛɪ̇ғʟɪ̇ᴋ ʙɪ̇ᴛᴛɪ')
-                .setEmoji('🔴')
-                .setStyle(ButtonStyle.Danger)
-                .setDisabled(true),
-        );
-}
-
-/* ---------------- Bitiş embed'i (referanstaki gibi) ---------------- */
-function buildEndEmbed(test, cancelled) {
-    const roleId = test.roleId || config.memberRoleId;
-    const mention = roleId ? `<@&${roleId}>` : '@everyone';
-    const sonSatir = cancelled
-        ? 'TEST İPTAL EDİLDİ — ROL ÇEKME YAPILMADI.'
-        : 'AKTİFLİK TESTİ TAMAMLANDI, SONUÇ LOGU AŞAĞIDADIR.';
-
-    const embed = new EmbedBuilder()
-        .setTitle('🎯 AKTİFLİK BİTTİ')
-        .setDescription(
+    container.addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(
             `${mention}\n` +
             `🌐 **HEDEF ROL:** ${mention}\n` +
             `🕐 **BİTİŞ:** <t:${Math.floor(test.endTime / 1000)}:F>\n` +
             `👤 **KATILIMCI:** ${test.participants.size} KİŞİ\n\n` +
-            sonSatir + '\n' +
-            '![bitis](attachment://aktiflik-bitis.png)'
-        )
-        .setColor('#ed4245')
-        .setFooter({ text: config.footer.text });
+            'Aşağıdaki butona basarak katılımınızı onaylayınız.\n' +
+            'Katılmayanların bu rolü çekilecektir.',
+        ),
+    );
 
-    const files = buildImagePayload(embed);
-    files.push(new AttachmentBuilder(path.join(__dirname, '../assets/aktiflik-bitis.png'), { name: 'aktiflik-bitis.png' }));
-    return { embed, files };
+    if (img.bannerUrl) {
+        container.addMediaGalleryComponents(
+            new MediaGalleryBuilder().addItems({ media: { url: img.bannerUrl } }),
+        );
+    }
+
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${FOOTER}`));
+
+    // Butonlar container'ın dışında (2. görseldeki gibi kartın altında)
+    const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+            .setCustomId('aktiflik_confirm')
+            .setLabel('ᴀᴋᴛɪғʟɪɢ̆ᴇ ᴋᴀᴛıʟ')
+            .setEmoji('✅')
+            .setStyle(ButtonStyle.Success),
+        new ButtonBuilder()
+            .setCustomId('aktiflik_leave')
+            .setLabel('ᴀᴋᴛɪғʟɪᴋᴛᴇɴ ᴀʏʀıʟ')
+            .setEmoji('👋')
+            .setStyle(ButtonStyle.Danger),
+    );
+
+    return { components: [container, row], files: img.files };
 }
 
+/* ---------------- Görünüm: bitiş (1. görsel) ---------------- */
+function buildEndView(test) {
+    const mention = test.roleId ? `<@&${test.roleId}>` : '@everyone';
+    const img = imageParts();
+
+    const container = new ContainerBuilder().setAccentColor(0xed4245);
+
+    const baslik = new TextDisplayBuilder().setContent('### ✅ AKTİFLİK BİTTİ');
+    if (img.thumbUrl) {
+        container.addSectionComponents(
+            new SectionBuilder()
+                .addTextDisplayComponents(baslik)
+                .setThumbnailAccessory(new ThumbnailBuilder().setURL(img.thumbUrl)),
+        );
+    } else {
+        container.addTextDisplayComponents(baslik);
+    }
+
+    container.addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(
+            `${mention}\n` +
+            `🌐 **HEDEF ROL:** ${mention}\n` +
+            `🕐 **BİTİŞ:** <t:${Math.floor(test.endTime / 1000)}:F>\n` +
+            `👤 **KATILIMCI:** ${test.participants.size} KİŞİ`,
+        ),
+    );
+
+    container.addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(
+            test.cancelled
+                ? 'TEST İPTAL EDİLDİ — ROL ÇEKME YAPILMADI.'
+                : 'AKTIFLIK TESTI TAMAMLANDI. SONUC LOGU ASAGIDADIR.',
+        ),
+    );
+
+    if (!test.cancelled) {
+        // Tek, devre dışı kırmızı buton — container'ın içinde, banner'ın üstünde
+        container.addActionRowComponents(
+            new ActionRowBuilder().addComponents(
+                new ButtonBuilder()
+                    .setCustomId('aktiflik_finished')
+                    .setLabel('AKTİFLİK BİTTİ')
+                    .setStyle(ButtonStyle.Danger)
+                    .setDisabled(true),
+            ),
+        );
+    }
+
+    if (img.bannerUrl) {
+        container.addMediaGalleryComponents(
+            new MediaGalleryBuilder().addItems({ media: { url: img.bannerUrl } }),
+        );
+    }
+
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${FOOTER}`));
+
+    return { components: [container], files: img.files };
+}
+
+async function refreshStartMessage(test) {
+    try {
+        await test.message.edit({ ...buildStartView(test), allowedMentions: { parse: [] } });
+    } catch (error) {
+        console.error('[aktiflik] mesaj güncellenemedi:', error.message);
+    }
+}
+
+/* ---------------- Log yardımcıları ---------------- */
+function sleep(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function chunkLines(lines, maxLen = 3500) {
+    if (!lines.length) return ['—'];
+    const pages = [];
+    let cur = '';
+    for (const line of lines) {
+        const ek = (cur ? '\n' : '') + line;
+        if (cur && (cur.length + ek.length) > maxLen) {
+            pages.push(cur);
+            cur = line;
+        } else {
+            cur += ek;
+        }
+    }
+    if (cur) pages.push(cur);
+    return pages;
+}
+
+function embedPages(baslik, lines, color) {
+    const pages = chunkLines(lines);
+    return pages.map((content, i) => {
+        const embed = new EmbedBuilder()
+            .setColor(color)
+            .setTitle(pages.length > 1 ? `${baslik} (${i + 1}/${pages.length})` : baslik)
+            .setDescription(content || '—')
+            .setFooter({ text: FOOTER });
+        return embed;
+    });
+}
+
+// Discord mesaj başına toplam 6000 karakter sınırı: güvenli gruplama
+async function sendEmbedsSafe(channel, embeds) {
+    let batch = [];
+    let size = 0;
+    for (const embed of embeds) {
+        const data = embed.data;
+        const len = (data.title?.length || 0) + (data.description?.length || 0) + 80;
+        if (batch.length && (size + len > 5500 || batch.length >= 10)) {
+            await channel.send({ embeds: batch, allowedMentions: { parse: [] } });
+            batch = [];
+            size = 0;
+        }
+        batch.push(embed);
+        size += len;
+    }
+    if (batch.length) await channel.send({ embeds: batch, allowedMentions: { parse: [] } });
+}
+
+function rolHataMetni(error) {
+    if (error?.code === 50013) return 'Yetki yetersiz / rol hiyerarşisi';
+    if (error?.code === 50001) return 'Erişim yok';
+    if (error?.code === 10007) return 'Üye bulunamadı';
+    return (error?.message || 'Bilinmeyen hata').slice(0, 80);
+}
+
+// Katılmayanlardan rolü çeker; hata olsa bile durmaz, listeye yazar
+async function rolleriCek(guild, role, uyeler) {
+    const alinanlar = [];
+    const basarisizlar = [];
+    const CONCURRENCY = 5;
+
+    for (let i = 0; i < uyeler.length; i += CONCURRENCY) {
+        const parca = uyeler.slice(i, i + CONCURRENCY);
+        await Promise.all(parca.map(async (member) => {
+            try {
+                await member.roles.remove(role, 'Aktiflik testine katilmadi');
+                alinanlar.push(member.id);
+            } catch (error) {
+                basarisizlar.push({ id: member.id, reason: rolHataMetni(error) });
+            }
+        }));
+        if (i + CONCURRENCY < uyeler.length) await sleep(250);
+    }
+
+    return { alinanlar, basarisizlar };
+}
+
+async function sendResultLog(test, data) {
+    try {
+        const logData = JSON.parse(fs.readFileSync(path.join(__dirname, '../data/log.json'), 'utf8'));
+        const kanalId = logData['zraktiflik-log'] || logData['zrmember-log'] || logData['zrgiris-log'];
+        if (!kanalId) {
+            console.log('[aktiflik] log kanalı tanımlı değil (zraktiflik-log / zrmember-log)');
+            return;
+        }
+
+        const kanal = test.guild.channels.cache.get(kanalId)
+            || await test.guild.channels.fetch(kanalId).catch(() => null);
+        if (!kanal?.isTextBased()) {
+            console.log('[aktiflik] log kanalı bulunamadı:', kanalId);
+            return;
+        }
+
+        const mention = data.role ? `<@&${data.role.id}>` : '@everyone';
+        const ozet = new EmbedBuilder()
+            .setColor('#2ecc71')
+            .setTitle('📋 AKTİFLİK TESTİ SONUCU')
+            .setDescription('AKTIFLIK TESTI TAMAMLANDI. SONUC LOGU ASAGIDADIR.')
+            .addFields(
+                { name: '🎯 Hedef Rol', value: mention, inline: true },
+                { name: '🕐 Bitiş', value: `<t:${Math.floor(test.endTime / 1000)}:F>`, inline: true },
+                { name: '👥 Katılımcı', value: `${test.participants.size} kişi`, inline: true },
+                { name: '✅ Katılanlar', value: `${data.katilanlar.length} kişi`, inline: true },
+                { name: '❌ Katılmayanlar', value: `${data.katilmayanlar.length} kişi`, inline: true },
+                { name: '🛠️ Rolü Alınan', value: `${data.alinanlar.length} kişi`, inline: true },
+            )
+            .setFooter({ text: FOOTER })
+            .setTimestamp();
+
+        if (data.basarisizlar.length) {
+            ozet.addFields({ name: '⚠️ Rolü Alınamayan', value: `${data.basarisizlar.length} kişi (detay aşağıda)` });
+        }
+
+        await kanal.send({ embeds: [ozet], allowedMentions: { parse: [] } });
+
+        const embeds = [
+            ...embedPages('✅ KATILANLAR', data.katilanlar.map(id => `<@${id}>`), '#2ecc71'),
+            ...embedPages('❌ KATILMAYANLAR', data.katilmayanlar.map(id => `<@${id}>`), '#ed4245'),
+        ];
+
+        if (data.basarisizlar.length) {
+            embeds.push(...embedPages(
+                '⚠️ ROLÜ ALINAMAYANLAR',
+                data.basarisizlar.map(x => `<@${x.id}> — \`${x.reason}\``),
+                '#f1c40f',
+            ));
+        }
+
+        await sendEmbedsSafe(kanal, embeds);
+    } catch (error) {
+        console.error('[aktiflik] sonuç logu gönderilemedi:', error.message);
+    }
+}
+
+/* ---------------- Komut ---------------- */
 module.exports = {
     data: new SlashCommandBuilder()
         .setName('aktiflik')
@@ -265,7 +504,7 @@ module.exports = {
             if (!isYetkili(interaction)) {
                 return interaction.reply({
                     content: '❌ Bu komutu sadece **Boss** rolüne sahip kullanıcılar kullanabilir!',
-                    ephemeral: true
+                    flags: MessageFlags.Ephemeral,
                 });
             }
 
@@ -276,7 +515,7 @@ module.exports = {
             if (!timeMatch) {
                 return interaction.reply({
                     content: '❌ Geçersiz süre formatı! Örnek: `1h`, `2d`, `30m`, `10s`',
-                    ephemeral: true
+                    flags: MessageFlags.Ephemeral,
                 });
             }
 
@@ -298,7 +537,7 @@ module.exports = {
             if (durationMs < minDuration || durationMs > maxDuration) {
                 return interaction.reply({
                     content: '❌ Süre en az 1 dakika, en fazla 2 gün olmalıdır!',
-                    ephemeral: true
+                    flags: MessageFlags.Ephemeral,
                 });
             }
 
@@ -308,70 +547,50 @@ module.exports = {
 
             if (resim) {
                 if (resim.contentType && !resim.contentType.startsWith('image/')) {
-                    return interaction.reply({ content: '❌ Bu dosya bir resim değil! (png/jpg/gif/webp)', ephemeral: true });
+                    return interaction.reply({ content: '❌ Bu dosya bir resim değil! (png/jpg/gif/webp)', flags: MessageFlags.Ephemeral });
                 }
                 try {
                     await saveImage(resim);
                 } catch (error) {
                     console.error('Aktiflik resmi kaydedilemedi:', error.message);
-                    return interaction.reply({ content: `❌ Resim kaydedilemedi: \`${error.message}\``, ephemeral: true });
+                    return interaction.reply({ content: `❌ Resim kaydedilemedi: \`${error.message}\``, flags: MessageFlags.Ephemeral });
                 }
             } else if (resmiKaldir) {
                 clearImages();
             }
 
             const endTime = Date.now() + durationMs;
-            const participants = new Set();
 
             // Hedef rol: komutta seçildiyse o, yoksa ekip rolü
             const hedefRol = interaction.options.getRole('rol');
             const roleId = hedefRol && hedefRol.id !== interaction.guild.id
                 ? hedefRol.id
-                : config.memberRoleId;
-            const mention = roleId ? `<@&${roleId}>` : '@everyone';
+                : (config.memberRoleId || null);
 
-            // Embed — referans (RAGE) düzeniyle birebir
-            const embed = new EmbedBuilder()
-                .setTitle('🎯 AKTİFLİK TESTİ')
-                .setDescription(
-                    `${mention}\n` +
-                    `🌐 • HEDEF ROL: ${mention}\n` +
-                    `🕐 • BİTİŞ: <t:${Math.floor(endTime / 1000)}:F>\n` +
-                    `👤 • KATILIMCI: 0 KİŞİ\n\n` +
-                    'Aşağıdaki butona basarak katılımınızı onaylayınız. Katılmayanların bu rolü çekilecektir.'
-                )
-                .setColor('#ed4245')
-                .setFooter({ text: config.footer.text });
-
-            // Büyük resim (kırpılmış, tam çerçeve) + küçük köşe logosu
-            const files = buildImagePayload(embed);
-
-            // Butonlar: katılım + iptal (iptal sadece yetkililer)
-            const button = buildStartButtons();
-
-            // Mesajı gönder
-            const payload = {
-                embeds: [embed],
-                components: [button],
-                fetchReply: true,
-            };
-            if (files.length) payload.files = files;
-
-            const message = await interaction.reply(payload);
-
-            // Aktiflik testini kaydet
-            activeTests.set(message.id, {
+            const test = {
                 endTime,
-                participants,
+                participants: new Set(),
                 roleId,
-                message,
-                guild: interaction.guild
-            });
-            saveTest(activeTests.get(message.id));
+                message: null,
+                guild: interaction.guild,
+            };
 
-            // Süre bitince otomatik güncelleme
-            setTimeout(async () => {
-                await endActivityTest(message.id);
+            const view = buildStartView(test);
+            const message = await interaction.reply({
+                ...view,
+                fetchReply: true,
+                flags: MessageFlags.IsComponentsV2,
+            });
+
+            test.message = message;
+            activeTests.set(message.id, test);
+            saveTest(test);
+
+            // Süre bitince otomatik bitiş
+            setTimeout(() => {
+                endActivityTest(message.id).catch(error => {
+                    console.error('[aktiflik] otomatik bitiş hatası:', error);
+                });
             }, durationMs);
 
         } catch (error) {
@@ -379,197 +598,196 @@ module.exports = {
             if (!interaction.replied) {
                 interaction.reply({
                     content: '❌ Bir hata oluştu!',
-                    ephemeral: true
+                    flags: MessageFlags.Ephemeral,
                 });
             }
         }
-    }
+    },
 };
 
-// Aktiflik testini bitir
+/* ---------------- Testi bitir ---------------- */
 async function endActivityTest(messageId, cancelled = false) {
+    const test = activeTests.get(messageId);
+    if (!test || test.ending) return;
+    test.ending = true;
+
     try {
-        const test = activeTests.get(messageId);
-        if (!test) return;
-
-        const { participants, message, guild } = test;
-
-        // Referanstaki gibi embed + pasif buton
-        const { embed, files } = buildEndEmbed(test, cancelled);
-
-        const payload = {
-            embeds: [embed],
-            components: [], // referansta buton açıklamanın içinde görsel olarak duruyor
-        };
-        if (files.length) payload.files = files;
-
-        // Mesajı güncelle
-        await message.edit(payload);
-
-        // İptal edildiyse rol çekme yapılmaz
-        if (!cancelled) {
-            // Hedef rol (komutta seçilen rol, yoksa ekip rolü) olan ama butona basmayanları bul
-            const targetRoleId = test.roleId || config.memberRoleId;
-            const memberRole = targetRoleId ? guild.roles.cache.get(targetRoleId) : null;
-            if (memberRole) {
-                const members = await guild.members.fetch();
-
-                for (const [memberId, member] of members) {
-                    if (member.roles.cache.has(targetRoleId) && !participants.has(memberId)) {
-                        try {
-                            await member.roles.remove(memberRole);
-                            // Sadece "Ekipten atıldı" mesajını gönder (embed olmadan, düz metin)
-                            await message.channel.send(`<@${memberId}> - \`${memberId}\` Ekipten atıldı.`);
-
-                            // Kısa bekleme
-                            await new Promise(resolve => setTimeout(resolve, 1000));
-                        } catch (error) {
-                            console.error(`Rol çekme hatası ${memberId}:`, error);
-                        }
-                    }
-                }
+        // 1) Ana mesajı bitiş tasarımına çevir
+        if (test.message) {
+            try {
+                await test.message.edit({ ...buildEndView({ ...test, cancelled }), allowedMentions: { parse: [] } });
+            } catch (error) {
+                console.error('[aktiflik] bitiş mesajı düzenlenemedi:', error.message);
             }
         }
 
-        // Testi temizle
-        activeTests.delete(messageId);
-        clearTest();
+        if (!cancelled) {
+            // 2) Hedef role sahip üyeleri topla
+            const targetRoleId = test.roleId || config.memberRoleId;
+            const role = targetRoleId
+                ? (test.guild.roles.cache.get(targetRoleId) || await test.guild.roles.fetch(targetRoleId).catch(() => null))
+                : null;
 
+            const katilanlar = [];
+            const katilmayanlar = [];
+            let alinanlar = [];
+            let basarisizlar = [];
+
+            if (role) {
+                const members = await test.guild.members.fetch();
+
+                for (const member of members.values()) {
+                    if (member.user?.bot) continue;
+                    if (!member.roles.cache.has(role.id)) continue;
+
+                    if (test.participants.has(member.id)) katilanlar.push(member.id);
+                    else katilmayanlar.push(member.id);
+                }
+
+                // 3) Katılmayanlardan rolü çek (hatalarda durmadan devam et)
+                const hedefUyeler = katilmayanlar
+                    .map(id => members.get(id))
+                    .filter(Boolean);
+
+                const sonuc = await rolleriCek(test.guild, role, hedefUyeler);
+                alinanlar = sonuc.alinanlar;
+                basarisizlar = sonuc.basarisizlar;
+            }
+
+            // 4) Log kanalına iki listeli sonuç raporu gönder
+            await sendResultLog(test, { role, katilanlar, katilmayanlar, alinanlar, basarisizlar });
+        }
     } catch (error) {
-        console.error('Aktiflik testi bitirme hatası:', error);
+        console.error('[aktiflik] test bitirme hatası:', error);
+    } finally {
+        activeTests.delete(messageId);
+        removeSavedTest(messageId);
     }
 }
 
-// Bot yeniden başladıktan sonra aktif testi kaldığı yerden devam ettirir
+/* ---------------- Bot yeniden başladıktan sonra devam ---------------- */
 module.exports.resumeTests = async (client) => {
-    try {
-        const saved = loadTest();
-        if (!saved) return;
+    const saved = loadTests();
+    if (!saved.length) return;
 
-        const channel = await client.channels.fetch(saved.channelId).catch(() => null);
-        if (!channel || !channel.isTextBased()) return clearTest();
+    for (const s of saved) {
+        try {
+            const guild = client.guilds.cache.get(s.guildId) || client.guilds.cache.first();
+            if (!guild) { removeSavedTest(s.messageId); continue; }
 
-        const message = await channel.messages.fetch(saved.messageId).catch(() => null);
-        if (!message) return clearTest();
+            const channel = await client.channels.fetch(s.channelId).catch(() => null);
+            const message = channel?.isTextBased?.()
+                ? await channel.messages.fetch(s.messageId).catch(() => null)
+                : null;
 
-        const remaining = saved.endTime - Date.now();
-        if (remaining <= 0) {
-            // Süre bot kapalıyken bitti -> hemen bitir
-            activeTests.set(saved.messageId, {
-                endTime: saved.endTime,
-                participants: new Set(saved.participants),
-                roleId: saved.roleId || config.memberRoleId,
+            if (!message) { removeSavedTest(s.messageId); continue; }
+
+            const test = {
+                endTime: s.endTime,
+                participants: new Set(s.participants || []),
+                roleId: s.roleId || config.memberRoleId || null,
                 message,
-                guild: message.guild,
-            });
-            return endActivityTest(saved.messageId);
+                guild,
+            };
+
+            activeTests.set(s.messageId, test);
+
+            const remaining = s.endTime - Date.now();
+            if (remaining <= 0) {
+                console.log(`[INFO] Aktiflik testi süresi geçmiş, bitiriliyor: ${s.messageId}`);
+                await endActivityTest(s.messageId);
+                continue;
+            }
+
+            setTimeout(() => {
+                endActivityTest(s.messageId).catch(error => {
+                    console.error('[aktiflik] devam eden test bitirilemedi:', error);
+                });
+            }, remaining);
+
+            console.log(`[INFO] Aktiflik testi devam ettirildi (${Math.round(remaining / 60000)} dk kaldı).`);
+        } catch (error) {
+            console.error('[aktiflik] test devam ettirme hatası:', error);
+            removeSavedTest(s.messageId);
         }
-
-        activeTests.set(saved.messageId, {
-            endTime: saved.endTime,
-            participants: new Set(saved.participants),
-            roleId: saved.roleId || config.memberRoleId,
-            message,
-            guild: message.guild,
-        });
-
-        setTimeout(async () => {
-            await endActivityTest(saved.messageId);
-        }, remaining);
-
-        console.log(`[INFO] Aktiflik testi devam ettirildi (${Math.round(remaining / 60000)} dk kaldı).`);
-    } catch (error) {
-        console.error('Aktiflik testi devam ettirme hatası:', error);
     }
 };
 
-// Buton interaction handler (interactionCreate.js'e eklenecek)
+/* ---------------- Butonlar ---------------- */
 module.exports.handleButton = async (interaction) => {
-    /* --------- İPTAL ET (sadece yetkililer) --------- */
-    if (interaction.customId === 'aktiflik_cancel') {
-        try {
-            if (!isYetkili(interaction)) {
-                return interaction.reply({
-                    content: '❌ Bu butonu sadece **yetkililer** kullanabilir!',
-                    ephemeral: true
-                });
-            }
-
-            const test = activeTests.get(interaction.message.id);
-            if (!test) {
-                return interaction.reply({
-                    content: '❌ Bu aktiflik testi artık geçerli değil!',
-                    ephemeral: true
-                });
-            }
-
-            await interaction.deferReply({ ephemeral: true });
-            await endActivityTest(interaction.message.id, true);
-            return interaction.editReply('⛔ Aktiflik testi iptal edildi. (Rol çekilmedi)');
-        } catch (error) {
-            console.error('İptal butonu hatası:', error);
-            if (!interaction.replied && !interaction.deferred) {
-                return interaction.reply({ content: '❌ Bir hata oluştu!', ephemeral: true });
-            }
-        }
-        return;
-    }
-
-    if (interaction.customId !== 'aktiflik_confirm') return;
+    const id = interaction.customId;
+    if (!['aktiflik_confirm', 'aktiflik_leave', 'aktiflik_cancel'].includes(id)) return;
 
     try {
         const test = activeTests.get(interaction.message.id);
         if (!test) {
             return interaction.reply({
                 content: '❌ Bu aktiflik testi artık geçerli değil!',
-                ephemeral: true
+                flags: MessageFlags.Ephemeral,
             });
         }
 
-        const { participants, message } = test;
+        /* --------- Testi iptal et (sadece yetkililer) --------- */
+        if (id === 'aktiflik_cancel') {
+            if (!isYetkili(interaction)) {
+                return interaction.reply({
+                    content: '❌ Bu butonu sadece **yetkililer** kullanabilir!',
+                    flags: MessageFlags.Ephemeral,
+                });
+            }
 
-        if (participants.has(interaction.user.id)) {
+            await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+            await endActivityTest(interaction.message.id, true);
+            return interaction.editReply('⛔ Aktiflik testi iptal edildi. (Rol çekilmedi)');
+        }
+
+        /* --------- Katılımdan ayrıl --------- */
+        if (id === 'aktiflik_leave') {
+            if (!test.participants.has(interaction.user.id)) {
+                return interaction.reply({
+                    content: '❌ Zaten katılımcı değilsiniz!',
+                    flags: MessageFlags.Ephemeral,
+                });
+            }
+
+            test.participants.delete(interaction.user.id);
+            saveTest(test);
+            await refreshStartMessage(test);
+
+            return interaction.reply({
+                content: '👋 Aktiflikten ayrıldınız. Katılımcı sayısı güncellendi.',
+                flags: MessageFlags.Ephemeral,
+            });
+        }
+
+        /* --------- Katıl --------- */
+        if (test.participants.has(interaction.user.id)) {
             return interaction.reply({
                 content: '❌ Zaten katılımınızı onayladınız!',
-                ephemeral: true
+                flags: MessageFlags.Ephemeral,
             });
         }
 
-        // Katılımcıyı ekle
-        participants.add(interaction.user.id);
+        test.participants.add(interaction.user.id);
         saveTest(test);
+        await refreshStartMessage(test);
 
-        // Embed'i güncelle - description'da katılımcı sayısını güncelle
-        const currentEmbed = interaction.message.embeds[0];
-        const currentDescription = currentEmbed.description;
-
-        // Katılımcı sayısını güncelle (format: 👤 • KATILIMCI: N KİŞİ)
-        const updatedDescription = currentDescription.replace(
-            /👤 • KATILIMCI: \d+ KİŞİ/,
-            `👤 • KATILIMCI: ${participants.size} KİŞİ`
-        );
-
-        const updatedEmbed = EmbedBuilder.from(currentEmbed)
-            .setDescription(updatedDescription);
-
-        // Embed'i güncelle ama butonu aktif bırak — resimleri korumak için dosyaları tekrar gönder
-        const payload = { embeds: [updatedEmbed] };
-        const files = buildImagePayload(updatedEmbed);
-        if (files.length) payload.files = files;
-        await message.edit(payload);
-
-        await interaction.reply({
+        return interaction.reply({
             content: '✅ Aktifliğiniz onaylandı!',
-            ephemeral: true
+            flags: MessageFlags.Ephemeral,
         });
 
     } catch (error) {
-        console.error('Buton interaction hatası:', error);
-        if (!interaction.replied) {
-            interaction.reply({
+        console.error('Aktiflik buton hatası:', error);
+        if (!interaction.replied && !interaction.deferred) {
+            return interaction.reply({
                 content: '❌ Bir hata oluştu!',
-                ephemeral: true
-            });
+                flags: MessageFlags.Ephemeral,
+            }).catch(() => { });
         }
     }
 };
+
+// Test/doğrulama için görünüm üreticileri
+module.exports.buildStartView = buildStartView;
+module.exports.buildEndView = buildEndView;
