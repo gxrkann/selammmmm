@@ -29,6 +29,57 @@ const WIDE_SUFFIX = '-genis'; // kırpılmış geniş versiyon: aktiflik-resim-g
 
 const FOOTER = config.footer?.text || 'Gxrkan';
 
+/* ---------------- Başlık emojisi (tek yerden özelleştirilebilir) ---------------- */
+// Sunucuda/botun erişebildiği emojilerde bu isim aranır; bulunursa <:ad:id> /
+// <a:ad:id> olarak kullanılır. Bulunamazsa aşağıdaki fallback emoji gösterilir.
+const STATUS_EMOJI_NAME = 'kechi_status';
+const FALLBACK_STATUS_EMOJI = '🎯';
+
+function statusEmoji(guild) {
+    const bul = (cache) => {
+        if (!cache) return null;
+        if (typeof cache.find === 'function') return cache.find(e => e.name === STATUS_EMOJI_NAME) || null;
+        return [...cache.values()].find(e => e.name === STATUS_EMOJI_NAME) || null;
+    };
+    const emoji = bul(guild?.emojis?.cache)
+        || bul(guild?.client?.emojis?.cache)
+        || bul(guild?.client?.application?.emojis?.cache);
+    if (!emoji) return FALLBACK_STATUS_EMOJI;
+    return `<${emoji.animated ? 'a' : ''}:${emoji.name}:${emoji.id}>`;
+}
+
+// Bilgi satırları (küçük font etiketler) — başlıkla aynı TextDisplay içinde
+// kullanılır ki arada gereksiz bileşen boşluğu oluşmasın.
+function bilgiMetni(test, mention) {
+    return [
+        mention,
+        `🌐 **ʜᴇᴅᴇꜰ ʀᴏʟ:** ${mention}`,
+        `🕐 **ʙɪᴛᴛɪ:** <t:${Math.floor(test.endTime / 1000)}:F>`,
+        `👤 **ᴋᴀᴛɪʟɪᴍᴄɪ:** ${test.participants.size} ᴋɪşɪ`,
+    ].join('\n');
+}
+
+// 3 kompakt buton (container'ın içinde alt kısımda gösterilir)
+function aksiyonButonlari(disabled = false) {
+    return new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+            .setCustomId('aktiflik_confirm')
+            .setLabel('ᴀᴋᴛɪғʟɪɢ̆ᴇ ᴋᴀᴛıʟ')
+            .setStyle(ButtonStyle.Success)
+            .setDisabled(disabled),
+        new ButtonBuilder()
+            .setCustomId('aktiflik_leave')
+            .setLabel('ᴀᴋᴛɪғʟɪᴋᴛᴇɴ ᴀʏʀıʟ')
+            .setStyle(ButtonStyle.Secondary)
+            .setDisabled(disabled),
+        new ButtonBuilder()
+            .setCustomId('aktiflik_cancel')
+            .setLabel('ᴀᴋᴛɪғʟɪɢ̆ɪ ɪ̇ᴘᴛᴀʟ ᴇᴛ')
+            .setStyle(ButtonStyle.Danger)
+            .setDisabled(disabled),
+    );
+}
+
 /* ---------------- Test resmi (bot dosyalarına kayıt) ---------------- */
 const croppedFiles = new Set(); // hangi orijinal için geniş versiyon hesaplandı
 
@@ -254,23 +305,23 @@ function buildStartView(test) {
 
     const container = new ContainerBuilder().setAccentColor(0xed4245);
 
-    const baslik = new TextDisplayBuilder().setContent('### 🎯 AKTİFLİK TESTİ');
+    // Başlık + bilgi satırları tek TextDisplay içinde: arada boşluk kalmaz
+    // (başlıkta heading işareti yok; küçük font + sıkı yerleşim)
+    const icerik = new TextDisplayBuilder().setContent(
+        `**${statusEmoji(test.guild)} ᴀᴋᴛɪғʟɪᴋ ᴛᴇsᴛɪ̇**\n` + bilgiMetni(test, mention),
+    );
     if (img.thumbUrl) {
         container.addSectionComponents(
             new SectionBuilder()
-                .addTextDisplayComponents(baslik)
+                .addTextDisplayComponents(icerik)
                 .setThumbnailAccessory(new ThumbnailBuilder().setURL(img.thumbUrl)),
         );
     } else {
-        container.addTextDisplayComponents(baslik);
+        container.addTextDisplayComponents(icerik);
     }
 
     container.addTextDisplayComponents(
         new TextDisplayBuilder().setContent(
-            `${mention}\n` +
-            `🌐 **HEDEF ROL:** ${mention}\n` +
-            `🕐 **BİTİŞ:** <t:${Math.floor(test.endTime / 1000)}:F>\n` +
-            `👤 **KATILIMCI:** ${test.participants.size} KİŞİ\n\n` +
             'Aşağıdaki butona basarak katılımınızı onaylayınız.\n' +
             'Katılmayanların bu rolü çekilecektir.',
         ),
@@ -282,26 +333,12 @@ function buildStartView(test) {
         );
     }
 
+    // 3 buton container'ın içinde, alt kısımda
+    container.addActionRowComponents(aksiyonButonlari(false));
+
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${FOOTER}`));
 
-    // 3 buton — container'ın dışında (kartın altında)
-    // Not: emoji kullanılmadı; uzun etiketlerin tek satıra sığması için
-    const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-            .setCustomId('aktiflik_confirm')
-            .setLabel('ᴀᴋᴛɪғʟɪɢ̆ᴇ ᴋᴀᴛıʟ')
-            .setStyle(ButtonStyle.Success),
-        new ButtonBuilder()
-            .setCustomId('aktiflik_leave')
-            .setLabel('ᴀᴋᴛɪғʟɪᴋᴛᴇɴ ᴀʏʀıʟ')
-            .setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder()
-            .setCustomId('aktiflik_cancel')
-            .setLabel('ᴀᴋᴛɪғʟɪɢ̆ɪ ɪ̇ᴘᴛᴀʟ ᴇᴛ')
-            .setStyle(ButtonStyle.Danger),
-    );
-
-    return { components: [container, row], files: img.files };
+    return { components: [container], files: img.files };
 }
 
 /* ---------------- Görünüm: bitiş (1. görsel) ---------------- */
@@ -311,25 +348,18 @@ function buildEndView(test) {
 
     const container = new ContainerBuilder().setAccentColor(0xed4245);
 
-    const baslik = new TextDisplayBuilder().setContent('### ✅ AKTİFLİK BİTTİ');
+    const icerik = new TextDisplayBuilder().setContent(
+        `### ✅ AKTİFLİK BİTTİ\n` + bilgiMetni(test, mention),
+    );
     if (img.thumbUrl) {
         container.addSectionComponents(
             new SectionBuilder()
-                .addTextDisplayComponents(baslik)
+                .addTextDisplayComponents(icerik)
                 .setThumbnailAccessory(new ThumbnailBuilder().setURL(img.thumbUrl)),
         );
     } else {
-        container.addTextDisplayComponents(baslik);
+        container.addTextDisplayComponents(icerik);
     }
-
-    container.addTextDisplayComponents(
-        new TextDisplayBuilder().setContent(
-            `${mention}\n` +
-            `🌐 **HEDEF ROL:** ${mention}\n` +
-            `🕐 **BİTİŞ:** <t:${Math.floor(test.endTime / 1000)}:F>\n` +
-            `👤 **KATILIMCI:** ${test.participants.size} KİŞİ`,
-        ),
-    );
 
     container.addTextDisplayComponents(
         new TextDisplayBuilder().setContent(
@@ -339,8 +369,14 @@ function buildEndView(test) {
         ),
     );
 
+    if (img.bannerUrl) {
+        container.addMediaGalleryComponents(
+            new MediaGalleryBuilder().addItems({ media: { url: img.bannerUrl } }),
+        );
+    }
+
     if (!test.cancelled) {
-        // Tek, devre dışı kırmızı buton — container'ın içinde, banner'ın üstünde
+        // Tek, devre dışı kırmızı buton — container'ın içinde, alt kısımda
         container.addActionRowComponents(
             new ActionRowBuilder().addComponents(
                 new ButtonBuilder()
@@ -349,12 +385,6 @@ function buildEndView(test) {
                     .setStyle(ButtonStyle.Danger)
                     .setDisabled(true),
             ),
-        );
-    }
-
-    if (img.bannerUrl) {
-        container.addMediaGalleryComponents(
-            new MediaGalleryBuilder().addItems({ media: { url: img.bannerUrl } }),
         );
     }
 
@@ -370,25 +400,18 @@ function buildCancelView(test) {
 
     const container = new ContainerBuilder().setAccentColor(0x95a5a6);
 
-    const baslik = new TextDisplayBuilder().setContent('### ⛔ AKTİFLİK İPTAL EDİLDİ');
+    const icerik = new TextDisplayBuilder().setContent(
+        `### ⛔ AKTİFLİK İPTAL EDİLDİ\n` + bilgiMetni(test, mention),
+    );
     if (img.thumbUrl) {
         container.addSectionComponents(
             new SectionBuilder()
-                .addTextDisplayComponents(baslik)
+                .addTextDisplayComponents(icerik)
                 .setThumbnailAccessory(new ThumbnailBuilder().setURL(img.thumbUrl)),
         );
     } else {
-        container.addTextDisplayComponents(baslik);
+        container.addTextDisplayComponents(icerik);
     }
-
-    container.addTextDisplayComponents(
-        new TextDisplayBuilder().setContent(
-            `${mention}\n` +
-            `🌐 **HEDEF ROL:** ${mention}\n` +
-            `🕐 **BİTİŞ:** <t:${Math.floor(test.endTime / 1000)}:F>\n` +
-            `👤 **KATILIMCI:** ${test.participants.size} KİŞİ`,
-        ),
-    );
 
     container.addTextDisplayComponents(
         new TextDisplayBuilder().setContent(
@@ -402,28 +425,12 @@ function buildCancelView(test) {
         );
     }
 
+    // İptalde 3 buton da container içinde, devre dışı
+    container.addActionRowComponents(aksiyonButonlari(true));
+
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${FOOTER}`));
 
-    // İptalde 3 buton da görünür ama devre dışıdır
-    const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-            .setCustomId('aktiflik_confirm')
-            .setLabel('ᴀᴋᴛɪғʟɪɢ̆ᴇ ᴋᴀᴛıʟ')
-            .setStyle(ButtonStyle.Success)
-            .setDisabled(true),
-        new ButtonBuilder()
-            .setCustomId('aktiflik_leave')
-            .setLabel('ᴀᴋᴛɪғʟɪᴋᴛᴇɴ ᴀʏʀıʟ')
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(true),
-        new ButtonBuilder()
-            .setCustomId('aktiflik_cancel')
-            .setLabel('ᴀᴋᴛɪғʟɪɢ̆ɪ ɪ̇ᴘᴛᴀʟ ᴇᴛ')
-            .setStyle(ButtonStyle.Danger)
-            .setDisabled(true),
-    );
-
-    return { components: [container, row], files: img.files };
+    return { components: [container], files: img.files };
 }
 
 async function refreshStartMessage(test) {
