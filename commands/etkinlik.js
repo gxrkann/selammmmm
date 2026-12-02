@@ -302,6 +302,28 @@ function buildPayload(ev, guild, extraLine = null) {
     return { container, files };
 }
 
+/* ---------------- Bitiş zamanlayıcısı ---------------- */
+let bitisTimer = null;
+
+function bitisZamanlayicisiKur(client, ev) {
+    bitisZamanlayicisiniTemizle();
+    if (!ev?.endAt) return;
+    const kalan = Math.max(1000, ev.endAt - Date.now());
+    bitisTimer = setTimeout(() => {
+        bitisTimer = null;
+        Promise.resolve(module.exports.endEvent(client)).catch(e => {
+            console.error('[ETKİNLİK] Bitiş zamanlayıcı hatası:', e?.message || e);
+        });
+    }, kalan);
+}
+
+function bitisZamanlayicisiniTemizle() {
+    if (bitisTimer) {
+        clearTimeout(bitisTimer);
+        bitisTimer = null;
+    }
+}
+
 /* ---------------- Mesaj gönderme / güncelleme ---------------- */
 async function sendEventMessage(kanal, ev) {
     // Alfabetik sıralama için üyeleri cache'e yükle
@@ -333,6 +355,28 @@ async function updateEventMessage(client, ev, extraLine = null) {
         await message.edit(payload);
     } catch (e) {
         console.error('[ETKİNLİK] Mesaj güncelleme hatası:', e.message);
+    }
+}
+
+/* ---------------- Mesaj silme (güvenli) ---------------- */
+async function deleteEventMessage(client, ev) {
+    if (!ev?.channelId || !ev?.messageId) return false;
+    try {
+        const channel = client.channels.cache.get(ev.channelId)
+            || await client.channels.fetch(ev.channelId).catch(() => null);
+        if (!channel || !channel.isTextBased()) return false;
+
+        const message = channel.messages.cache.get(ev.messageId)
+            || await channel.messages.fetch(ev.messageId).catch(() => null);
+        if (!message) return false; // zaten elle silinmiş
+
+        await message.delete();
+        return true;
+    } catch (e) {
+        // 10008: Unknown Message, 10003: Unknown Channel, 50001: Missing Access
+        if ([10008, 10003, 50001].includes(e?.code)) return false;
+        console.error('[ETKİNLİK] Bitiş mesajı silinemedi:', e?.message || e);
+        return false;
     }
 }
 
@@ -424,11 +468,11 @@ module.exports = {
         if (ev.status === 'beklemede') {
             setTimeout(() => module.exports.startEvent(interaction.client), Math.max(1000, ev.startAt - now));
         }
-        setTimeout(() => module.exports.endEvent(interaction.client), Math.max(1000, ev.endAt - now));
+        bitisZamanlayicisiKur(interaction.client, ev);
 
         const bitisYazi = `<t:${Math.floor(ev.endAt / 1000)}:F>`;
         await interaction.editReply(
-            `✅ Yoklama oluşturuldu: ${kanal}\n🌙 **Bitiş:** ${bitisYazi} — roller geri alınır, yoklama tamamlandı olarak güncellenir.`,
+            `✅ Yoklama oluşturuldu: ${kanal}\n🌙 **Bitiş:** ${bitisYazi} — roller geri alınır, yoklama mesajı otomatik silinir.`,
         );
     },
 
@@ -576,8 +620,7 @@ module.exports = {
 
             await updateEventMessage(client, ev);
 
-            const remaining = ev.endAt - Date.now();
-            setTimeout(() => module.exports.endEvent(client), Math.max(1000, remaining));
+            bitisZamanlayicisiKur(client, ev);
         } catch (e) {
             console.error('[ETKİNLİK] Başlatma hatası:', e);
         }
@@ -590,7 +633,7 @@ module.exports = {
         await module.exports.completeEvent(client);
     },
 
-    // Süre dolunca: listedeki kişilerden rolü al, mesajı "tamamlandı" yap, butonları kilitle
+    // Süre dolunca: listedeki kişilerden rolü al, yoklama mesajını sil
     async completeEvent(client) {
         const ev = getActive();
         if (!ev) return;
@@ -615,12 +658,13 @@ module.exports = {
                 }
             }
 
-            // Mesajı tamamlandı görünümüne çevir (butonlar disabled)
-            await updateEventMessage(client, ev);
-            console.log(`[ETKİNLİK] Yoklama tamamlandı — ${new Set([...(ev.kadro || []), ...(ev.yedek || [])]).size} kişiden rol geri alındı.`);
+            // Mesajı otomatik sil (elle silinmişse sessizce geç)
+            const silindi = await deleteEventMessage(client, ev);
+            console.log(`[ETKİNLİK] Yoklama tamamlandı — ${new Set([...(ev.kadro || []), ...(ev.yedek || [])]).size} kişiden rol geri alındı.${silindi ? ' Mesaj silindi.' : ' Mesaj zaten yoktu/silinemedi.'}`);
         } catch (e) {
             console.error('[ETKİNLİK] Tamamlama hatası:', e);
         } finally {
+            bitisZamanlayicisiniTemizle();
             clearActive();
         }
     },
@@ -650,10 +694,12 @@ module.exports = {
                 }
             }
 
+            bitisZamanlayicisiniTemizle();
             clearActive();
             console.log(`[ETKİNLİK] Etkinlik iptal edildi.${customNote ? ` (${customNote})` : ''}`);
         } catch (e) {
             console.error('[ETKİNLİK] İptal hatası:', e);
+            bitisZamanlayicisiniTemizle();
             clearActive();
         }
     },
@@ -663,29 +709,48 @@ module.exports = {
         try {
             const ev = getActive();
             if (!ev) return;
-            if (ev.status === 'bitti' || ev.status === 'iptal') { clearActive(); return; }
-
-            const channel = await client.channels.fetch(ev.channelId).catch(() => null);
-            if (!channel || !channel.isTextBased()) { clearActive(); return; }
-            const message = await channel.messages.fetch(ev.messageId).catch(() => null);
-            if (!message) { clearActive(); return; }
+            if (ev.status === 'bitti' || ev.status === 'iptal') {
+                // Yarım kalmış bitiş/iptal işlemi: mesaj hâlâ duruyorsa temizle
+                await deleteEventMessage(client, ev);
+                bitisZamanlayicisiniTemizle();
+                clearActive();
+                return;
+            }
 
             const now = Date.now();
+
+            // Bitiş zamanı çoktan geçmişse: mesaj silinmiş olsa bile rol alma ve
+            // temizlik işlemlerini tamamla (bot kapalıyken süre dolmuş olabilir).
+            if (!ev.endAt || ev.endAt <= now) {
+                console.log('[INFO] Süresi dolmuş yoklama bulundu — bitiş işlemleri uygulanıyor.');
+                await module.exports.endEvent(client);
+                return;
+            }
+
+            const channel = await client.channels.fetch(ev.channelId).catch(() => null);
+            if (!channel || !channel.isTextBased()) { bitisZamanlayicisiniTemizle(); clearActive(); return; }
+
+            const message = await channel.messages.fetch(ev.messageId).catch(() => null);
+            if (!message) {
+                // Mesaj elle silinmiş: gösterilecek bir yoklama kalmadı.
+                console.log('[INFO] Yoklama mesajı bulunamadı — kayıt temizleniyor.');
+                bitisZamanlayicisiniTemizle();
+                clearActive();
+                return;
+            }
+
             if (ev.status === 'beklemede') {
                 if (ev.startAt > now) {
                     setTimeout(() => module.exports.startEvent(client), ev.startAt - now);
                 } else {
-                    module.exports.startEvent(client);
+                    await module.exports.startEvent(client);
                     return;
                 }
             }
 
-            if (ev.endAt > now) {
-                setTimeout(() => module.exports.endEvent(client), ev.endAt - now);
-                console.log(`[INFO] Yoklama devam ettirildi (bitiş: ${new Date(ev.endAt).toLocaleString('tr-TR')}, ${Math.round((ev.endAt - now) / 60000)} dk sonra).`);
-            } else {
-                module.exports.endEvent(client);
-            }
+            // Kalan süreye göre silme/bitiş zamanlayıcısını yeniden kur
+            bitisZamanlayicisiKur(client, ev);
+            console.log(`[INFO] Yoklama devam ettirildi (bitiş: ${new Date(ev.endAt).toLocaleString('tr-TR')}, ${Math.round((ev.endAt - now) / 60000)} dk sonra — mesaj otomatik silinecek).`);
         } catch (e) {
             console.error('[ETKİNLİK] Devam ettirme hatası:', e);
         }
@@ -722,3 +787,4 @@ module.exports.buildButtons = buildButtons;
 module.exports.dolulukBari = dolulukBari;
 module.exports.emojiFor = emojiFor;
 module.exports.resolveBanner = resolveBanner;
+module.exports.deleteEventMessage = deleteEventMessage;
