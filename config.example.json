@@ -14,6 +14,8 @@
     ],
     "etkinlikRoleId": "1570497374483128462",
     "etkinlikBanner": "",
+    "sunucuDavetLinki": "https://discord.gg/SUNUCU_DAVET_LINKI",
+    "topluDMBanner": "",
     "welcomeChannelId": "BURAYA_KARŞILAMA_KANALI_ID_YAZIN",
     "ticketCategoryId": "BURAYA_TICKET_KATEGORI_ID_YAZIN",
     "voiceChannelId": "BURAYA_SES_KANALI_ID_YAZIN",

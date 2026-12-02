@@ -23,6 +23,9 @@ module.exports = {
             if (interaction.customId.startsWith('klsf:')) {
                 return require('../commands/kanalsifirla').handleButton(interaction);
             }
+            if (interaction.customId.startsWith('dm_sil:')) {
+                return require('../commands/topludm').handleSilButton(interaction);
+            }
             // Karşılama kartı bilgi butonları (bilgilendirme amaçlı)
             if (interaction.customId.startsWith('hg_')) {
                 const embed = new EmbedBuilder()

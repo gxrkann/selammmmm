@@ -1,9 +1,30 @@
 // commands/topludm.js
-// Seçilen role sahip tüm üyelere DM'den toplu mesaj gönderir.
-// Yetkili/kullanıcı muafiyetleri, yavaş gönderim (rate limit) ve sonuç özeti.
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+// Toplu DM duyuru sistemi — yeniden tasarlanmış mesaj düzeni
+//
+// Mesaj yapısı (yukarıdan aşağıya):
+//   1) Başlık: 📩 ᴅᴜʏᴜʀᴜ
+//   2) Alıcı etiketi + özel mesaj
+//   3) Butonlar (mesaj metninin altında, büyük görselin üstünde)
+//   4) Büyük banner / resim (en altta)
+//   5) Sağ üstte küçük sunucu logosu (thumbnail)
+//
+// Butonlar:
+//   - sᴜɴᴜᴄᴜʏᴀ ɢɪᴛ (Link, 🔗) → sunucu davet linki
+//   - ᴍᴇsᴀᴊı sɪʟ (Danger, 🗑️) → kendi DM'deki bot mesajını siler
+//
+// Rate limit: her DM arasında DELAY_MS gecikme, her adım try/catch.
+const {
+    SlashCommandBuilder,
+    EmbedBuilder,
+    ActionRowBuilder,
+    ButtonBuilder,
+    ButtonStyle,
+} = require('discord.js');
 const config = require('../config.json');
+const fs = require('fs');
+const path = require('path');
 
+const DATA_DIR = path.join(__dirname, '../data');
 const DELAY_MS = 1200; // DM başına bekleme (rate limit koruması)
 
 function isAuthorized(interaction) {
@@ -12,27 +33,62 @@ function isAuthorized(interaction) {
     return false;
 }
 
+// Banner çözümü: config.topluDMBanner (URL/dosya) > data/toplu-dm-banner.* > yok
+function resolveBanner() {
+    const ayar = String(config.topluDMBanner || config.duyuruBanner || '').trim();
+    if (ayar) {
+        if (/^https?:\/\//i.test(ayar)) return { url: ayar, file: null };
+        const dosya = path.isAbsolute(ayar) ? ayar : path.join(__dirname, '..', ayar);
+        if (fs.existsSync(dosya)) return { url: `attachment://${path.basename(dosya)}`, file: dosya };
+    }
+    try {
+        for (const n of fs.readdirSync(DATA_DIR)) {
+            if (/^toplu-dm-banner\.(png|jpe?g|gif|webp)$/i.test(n)) {
+                const dosya = path.join(DATA_DIR, n);
+                return { url: `attachment://${n}`, file: dosya };
+            }
+        }
+    } catch { /* yoksay */ }
+    return { url: null, file: null };
+}
+
+function davetLinki() {
+    return String(config.sunucuDavetLinki || config.inviteLink || '').trim() || null;
+}
+
 module.exports = {
     data: new SlashCommandBuilder()
         .setName('topludm')
-        .setDescription('Belirtilen role sahip tüm üyelere DM\'den toplu mesaj gönderir')
-        .addRoleOption(o => o.setName('rol').setDescription('Mesajın gideceği rol (@everyone = herkese)').setRequired(true))
-        .addStringOption(o => o.setName('mesaj').setDescription('DM\'de gönderilecek mesaj').setRequired(true).setMaxLength(1900))
-        .addBooleanOption(o => o.setName('onay').setDescription('Evet ise sadece sahipler kullanabilir (varsayılan: evet)').setRequired(false)),
+        .setDescription('Belirtilen role sahip tüm üyelere DM\'den toplu duyuru gönderir')
+        .addRoleOption(o =>
+            o.setName('rol')
+                .setDescription('Mesajın gideceği rol (@everyone = herkese)')
+                .setRequired(true),
+        )
+        .addStringOption(o =>
+            o.setName('mesaj')
+                .setDescription('DM\'de gönderilecek özel mesaj metni')
+                .setRequired(true)
+                .setMaxLength(1800),
+        ),
 
     async execute(interaction) {
         if (!isAuthorized(interaction)) {
-            return interaction.reply({ content: '❌ Bu komutu sadece **Boss** rolüne sahip kullanıcılar veya bot sahipleri kullanabilir!', ephemeral: true });
+            return interaction.reply({
+                content: '❌ Bu komutu sadece **Boss** rolüne sahip kullanıcılar veya bot sahipleri kullanabilir!',
+                ephemeral: true,
+            });
         }
 
         const rol = interaction.options.getRole('rol');
         const mesaj = interaction.options.getString('mesaj');
 
-        // @everyone hedeflenebilir — sunucudaki tüm üyelere DM gider
         const herkesMi = rol.id === interaction.guild.id;
-
         if (rol.managed && !herkesMi) {
-            return interaction.reply({ content: '❌ Bu rol yönetilen bir roldür, üzerindeki üyeler DM alamaz!', ephemeral: true });
+            return interaction.reply({
+                content: '❌ Bu rol yönetilen bir roldür, üzerindeki üyeler DM alamaz!',
+                ephemeral: true,
+            });
         }
 
         await interaction.deferReply({ ephemeral: true });
@@ -45,22 +101,41 @@ module.exports = {
             return interaction.editReply('❌ Bu role sahip hiç üye yok (botlar hariç).');
         }
 
+        const banner = resolveBanner();
+        const link = davetLinki();
+
         const basari = [];
-        const engellenen = []; // DM'leri kapalı
+        const engellenen = [];
         const hatali = [];
 
         for (const member of hedefler) {
             try {
+                const embed = new EmbedBuilder()
+                    .setColor('#e91e63') // pembe/zarf duyuru stili
+                    .setTitle('📩 ᴅᴜʏᴜʀᴜ')
+                    .setDescription(`**<@${member.id}>**\n\n${mesaj}`)
+                    .setThumbnail(interaction.guild.iconURL({ size: 256 }) || undefined)
+                    .setFooter({ text: config.footer?.text || 'Gxrkan' })
+                    .setTimestamp();
+
+                if (banner.url) embed.setImage(banner.url);
+
+                const row = new ActionRowBuilder().addComponents(
+                    new ButtonBuilder()
+                        .setLabel('sᴜɴᴜᴄᴜʏᴀ ɢɪᴛ')
+                        .setStyle(ButtonStyle.Link)
+                        .setEmoji('🔗')
+                        .setURL(link || 'https://discord.gg/'),
+                    new ButtonBuilder()
+                        .setCustomId(`dm_sil:${member.id}`)
+                        .setLabel('ᴍᴇsᴀᴊı sɪʟ')
+                        .setStyle(ButtonStyle.Danger)
+                        .setEmoji('🗑️'),
+                );
+
                 await member.send({
-                    embeds: [
-                        new EmbedBuilder()
-                            .setColor('#2b2d31')
-                            .setTitle(`${interaction.guild.name} — Duyuru`)
-                            .setDescription(mesaj)
-                            .setThumbnail(interaction.guild.iconURL({ size: 256 }))
-                            .setFooter({ text: config.footer.text })
-                            .setTimestamp()
-                    ]
+                    embeds: [embed],
+                    components: [row],
                 });
                 basari.push(member.id);
             } catch (e) {
@@ -70,6 +145,7 @@ module.exports = {
             await new Promise(r => setTimeout(r, DELAY_MS));
         }
 
+        // Banner dosyası varsa özet mesajına eklemeye gerek yok (DM'lerde zaten gitti)
         const ozet = new EmbedBuilder()
             .setColor(engellenen.length || hatali.length ? '#e67e22' : '#2ecc71')
             .setTitle('📨 Toplu DM Sonucu')
@@ -79,9 +155,37 @@ module.exports = {
                 { name: '🚫 DM kapalı', value: `\`${engellenen.length}\``, inline: true },
                 { name: '❌ Hata', value: `\`${hatali.length}\``, inline: true },
             )
-            .setFooter({ text: config.footer.text })
+            .setFooter({ text: config.footer?.text || 'Gxrkan' })
             .setTimestamp();
 
         return interaction.editReply({ embeds: [ozet] });
+    },
+
+    /* ---------------- "Mesajı sil" butonu ---------------- */
+    async handleSilButton(interaction) {
+        const m = interaction.customId.match(/^dm_sil:(\d+)$/);
+        if (!m) return;
+
+        const hedefId = m[1];
+        if (interaction.user.id !== hedefId) {
+            return interaction.reply({
+                content: '❌ Bu mesajı sadece alıcı kendi silebilir.',
+                ephemeral: true,
+            });
+        }
+
+        try {
+            await interaction.message.delete();
+            await interaction.reply({
+                content: '🗑️ Mesaj silindi.',
+                ephemeral: true,
+            });
+        } catch (e) {
+            console.error('[TOPLO_DM] Mesaj silinemedi:', e.message);
+            await interaction.reply({
+                content: '❌ Mesaj silinemedi.',
+                ephemeral: true,
+            });
+        }
     },
 };
