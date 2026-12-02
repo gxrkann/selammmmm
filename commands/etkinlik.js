@@ -29,6 +29,7 @@ const {
 const config = require('../config.json');
 const fs = require('fs');
 const path = require('path');
+const { cozumele } = require('../utils/gorsel');
 
 const ETKINLIK_FILE = path.join(__dirname, '../data/etkinlik.json');
 const DATA_DIR = path.join(__dirname, '../data');
@@ -162,6 +163,10 @@ function sureMetni(ev) {
 
 /* ---------------- Banner çözümleme (kolay değiştirme) ---------------- */
 function resolveBanner() {
+    // Merkezi görsel ayarları (görsel-ayar komutu) en yüksek öncelik
+    const merkezi = cozumele('redzone', 'banner');
+    if (merkezi.url) return { url: merkezi.url, file: merkezi.file };
+
     const adaylar = [];
 
     if (BANNER_SETTING) {
@@ -223,6 +228,7 @@ function buildPayload(ev, guild, extraLine = null) {
     const roleId = ev.roleId || REDZONE_ROLE_ID;
     const roleMention = `<@&${roleId}>`;
     const banner = resolveBanner();
+    const logo = cozumele('redzone', 'logo');
     const bitti = ev.status === 'bitti';
 
     const E = {
@@ -260,12 +266,13 @@ function buildPayload(ev, guild, extraLine = null) {
     const container = new ContainerBuilder().setAccentColor(0xed4245);
     const icerikDisplay = new TextDisplayBuilder().setContent(icerik);
 
-    // 1) Başlık + rol + bilgi + liste (sağ üstte küçük thumbnail)
-    if (banner.url) {
+    // 1) Başlık + rol + bilgi + liste (sağ üstte küçük thumbnail = logo; büyük banner = media gallery)
+    const thumbUrl = logo.url || banner.url;
+    if (thumbUrl) {
         container.addSectionComponents(
             new SectionBuilder()
                 .addTextDisplayComponents(icerikDisplay)
-                .setThumbnailAccessory(new ThumbnailBuilder().setURL(banner.url)),
+                .setThumbnailAccessory(new ThumbnailBuilder().setURL(thumbUrl)),
         );
     } else {
         container.addTextDisplayComponents(icerikDisplay);
@@ -288,9 +295,9 @@ function buildPayload(ev, guild, extraLine = null) {
         ),
     );
 
-    const files = banner.file
-        ? [new AttachmentBuilder(banner.file, { name: path.basename(banner.file) })]
-        : [];
+    const files = [];
+    if (logo.file) files.push(new AttachmentBuilder(logo.file, { name: path.basename(logo.file) }));
+    if (banner.file && banner.file !== logo.file) files.push(new AttachmentBuilder(banner.file, { name: path.basename(banner.file) }));
 
     return { container, files };
 }

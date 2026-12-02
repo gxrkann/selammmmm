@@ -17,6 +17,7 @@ const { Image, createCanvas } = require('canvas');
 const fs = require('fs');
 const path = require('path');
 const config = require('../config.json');
+const { cozumele } = require('../utils/gorsel');
 
 // Aktiflik testlerini saklamak için Map (birden fazla test aynı anda çalışabilir)
 const activeTests = new Map();
@@ -217,19 +218,31 @@ function getBannerFile() {
 }
 
 // Thumbnail (küçük köşe logosu) + büyütülmüş banner + gönderilecek dosyalar
+// Merkezi gorsel-ayarlari.json'dan aktiflik_logo / aktiflik_banner değeri varsa
+// onun üzerine yazılır; yoksa mevcut dosya-keşif mantığı çalışır.
 function imageParts() {
     const original = findImageFile();
-    const banner = getBannerFile() || getWideImageFile() || original;
+
+    // Logo (thumbnail): config override > mevcut dosya
+    const logo = cozumele('aktiflik', 'logo');
+    const thumbFile = logo.file || (logo.url ? null : original);
+    const thumbUrl = logo.url || (thumbFile ? `attachment://${path.basename(thumbFile)}` : null);
+
+    // Banner: config override > büyütülmüş banner > geniş versiyon > orijinal
+    const bannerAyar = cozumele('aktiflik', 'banner');
+    const banner = bannerAyar.file
+        || getBannerFile()
+        || getWideImageFile()
+        || original;
+    const bannerUrl = bannerAyar.url || (banner ? `attachment://${path.basename(banner)}` : null);
 
     const files = [];
-    if (original) files.push(new AttachmentBuilder(original, { name: path.basename(original) }));
-    if (banner && banner !== original) {
-        files.push(new AttachmentBuilder(banner, { name: path.basename(banner) }));
-    }
+    if (thumbFile && thumbFile !== banner) files.push(new AttachmentBuilder(thumbFile, { name: path.basename(thumbFile) }));
+    if (banner && banner !== thumbFile) files.push(new AttachmentBuilder(banner, { name: path.basename(banner) }));
 
     return {
-        thumbUrl: original ? `attachment://${path.basename(original)}` : null,
-        bannerUrl: banner ? `attachment://${path.basename(banner)}` : null,
+        thumbUrl,
+        bannerUrl,
         files,
     };
 }

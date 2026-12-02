@@ -2,6 +2,7 @@ const { SlashCommandBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, Butt
 const config = require('../config.json');
 const fs = require('fs');
 const path = require('path');
+const { cozumele } = require('../utils/gorsel');
 
 // Ticket numarasını saklamak için dosya
 const TICKET_DATA_FILE = path.join(__dirname, '../data/tickets.json');
@@ -80,17 +81,26 @@ module.exports = {
                 });
             }
 
-            // Büyük resim: siyah padding kırpılmış hali (tam çerçeve dolar)
-            const imageFile = new AttachmentBuilder(path.join(__dirname, '../Zaira_logo_kirpilmis.png'));
-            // Küçük köşe logosu (referanstaki thumbnail gibi)
-            const thumbFile = new AttachmentBuilder(path.join(__dirname, '../Zaira_logo.png'));
+            // Görselleri merkezi ayarlardan çözümle (varsayılan: proje kökündeki Zaira logoları)
+            const basvuruLogo = cozumele('basvuru', 'logo');
+            const basvuruBanner = cozumele('basvuru', 'banner');
+
+            const thumbFile = basvuruLogo.file
+                ? new AttachmentBuilder(basvuruLogo.file, { name: basvuruLogo.isim || 'basvuru-logo.png' })
+                : new AttachmentBuilder(path.join(__dirname, '../Zaira_logo.png'), { name: 'Zaira_logo.png' });
+            const imageFile = basvuruBanner.file
+                ? new AttachmentBuilder(basvuruBanner.file, { name: basvuruBanner.isim || 'basvuru-banner.png' })
+                : new AttachmentBuilder(path.join(__dirname, '../Zaira_logo_kirpilmis.png'), { name: 'Zaira_logo_kirpilmis.png' });
+
+            const thumbUrl = basvuruLogo.url || 'attachment://Zaira_logo.png';
+            const imageUrl = basvuruBanner.url || 'attachment://Zaira_logo_kirpilmis.png';
 
             // İlk embed (başvuru mesajı) — referansla aynı düzen: başlık, metin, büyük resim, hemen altında buton
             const başvuruEmbed = new EmbedBuilder()
                 .setTitle('**Ekip Başvuru Butonu**')
                 .setDescription('Gxrkan Ekip Sunucumuza Hoşgeldiniz. Ekibe Başvurmak İçin Butona Basabilirsiniz')
-                .setImage("attachment://Zaira_logo_kirpilmis.png")
-                .setThumbnail("attachment://Zaira_logo.png")
+                .setImage(imageUrl)
+                .setThumbnail(thumbUrl)
                 .setColor("#de4a4a")
                 .setFooter({ text: `${config.footer.text} Bot's` });
 
@@ -106,7 +116,7 @@ module.exports = {
             await targetChannel.send({
                 embeds: [başvuruEmbed],
                 components: [başvuruButton],
-                files: [imageFile, thumbFile]
+                files: [thumbFile, imageFile]
             });
 
             await interaction.reply({

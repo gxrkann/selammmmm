@@ -23,6 +23,7 @@ const {
 const config = require('../config.json');
 const fs = require('fs');
 const path = require('path');
+const { cozumele } = require('../utils/gorsel');
 
 const DATA_DIR = path.join(__dirname, '../data');
 const DELAY_MS = 1200; // DM başına bekleme (rate limit koruması)
@@ -33,8 +34,11 @@ function isAuthorized(interaction) {
     return false;
 }
 
-// Banner çözümü: config.topluDMBanner (URL/dosya) > data/toplu-dm-banner.* > yok
+// Banner çözümü: gorsel-ayarlari.json (topludm_banner) > config.topluDMBanner > data/toplu-dm-banner.* > yok
 function resolveBanner() {
+    const merkezi = cozumele('topludm', 'banner');
+    if (merkezi.url) return { url: merkezi.url, file: merkezi.file };
+
     const ayar = String(config.topluDMBanner || config.duyuruBanner || '').trim();
     if (ayar) {
         if (/^https?:\/\//i.test(ayar)) return { url: ayar, file: null };
@@ -50,6 +54,17 @@ function resolveBanner() {
         }
     } catch { /* yoksay */ }
     return { url: null, file: null };
+}
+
+// Logo çözümü: config.topludmLogo (gorsel-ayarlari.json'dan) > kanal/guild ikonu
+function resolveLogo(guild) {
+    const logo = cozumele('topludm', 'logo');
+    if (logo.url) return logo;
+    return {
+        url: guild?.iconURL({ size: 256 }) || undefined,
+        file: null,
+        isim: null,
+    };
 }
 
 function davetLinki() {
@@ -102,6 +117,7 @@ module.exports = {
         }
 
         const banner = resolveBanner();
+        const logo = resolveLogo(interaction.guild);
         const link = davetLinki();
 
         const basari = [];
@@ -114,7 +130,7 @@ module.exports = {
                     .setColor('#e91e63') // pembe/zarf duyuru stili
                     .setTitle('📩 ᴅᴜʏᴜʀᴜ')
                     .setDescription(`**<@${member.id}>**\n\n${mesaj}`)
-                    .setThumbnail(interaction.guild.iconURL({ size: 256 }) || undefined)
+                    .setThumbnail(logo.url || undefined)
                     .setFooter({ text: config.footer?.text || 'Gxrkan' })
                     .setTimestamp();
 
@@ -133,9 +149,16 @@ module.exports = {
                         .setEmoji('🗑️'),
                 );
 
+                const dmFiles = [];
+                if (logo.file) dmFiles.push(new AttachmentBuilder(logo.file, { name: path.basename(logo.file) }));
+                if (banner.file && (!logo.file || banner.file !== logo.file)) {
+                    dmFiles.push(new AttachmentBuilder(banner.file, { name: path.basename(banner.file) }));
+                }
+
                 await member.send({
                     embeds: [embed],
                     components: [row],
+                    files: dmFiles,
                 });
                 basari.push(member.id);
             } catch (e) {

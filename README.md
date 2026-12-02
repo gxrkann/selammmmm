@@ -19,6 +19,16 @@ Discord.js v14 ile geliştirilmiş, ekip yönetimi odaklı Discord botu.
 - `/uyarı ...` — Uyarı verme/sorgulama sistemi (JSON kalıcı)
 - `/setup durum:AC|KAPA` — Log kanallarını kurar/siler
 
+### Görsel Yönetimi
+- `/görsel-ayar listele` — Tüm logo/banner alanlarının mevcut kaynağını gösterir
+- `/görsel-ayar ayarla alan:<alan> url:<https://...>` — Tek bir görseli URL ile değiştirir
+- `/görsel-ayar ayarla alan:<alan> dosya:<ek>` — Tek bir görseli yüklenen dosya ile değiştirir
+- `/görsel-ayar hepsi-logo` / `hepsi-banner` / `hepsi` — Tüm logoları, tüm bannerları veya hepsini tek görselle günceller
+
+Alanlar: `basvuru_logo`, `basvuru_banner`, `redzone_logo`, `redzone_banner`, `aktiflik_logo`, `aktiflik_banner`, `topludm_logo`, `topludm_banner`, `uyari_logo`, `uyari_banner`.
+
+Ayarlar `data/gorsel-ayarlari.json` içinde kalıcı olarak saklanır. Değer `https://...` URL'si veya `data/dosya.png` yolu olabilir; boş bırakılan alanlar varsayılan görseli kullanır.
+
 ### Otomatik Sistemler
 - **Aktivite takibi:** Ses süresi (dakika) ve mesaj sayısı gün bazında `data/activity.json` dosyasına kaydedilir
 - **Guard:** Rol/kanal/ban koruması ve logları

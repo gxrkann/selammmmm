@@ -4,6 +4,36 @@ const canvafy = require('canvafy');
 const { createCanvas, loadImage } = require('canvas');
 const fs = require('fs');
 const path = require('path');
+const { cozumele } = require('../utils/gorsel');
+
+// Uyarı sistemindeki görselleri (logo + banner) merkezi ayarlardan çözümler
+function uyariGorselleri() {
+    return {
+        logo: cozumele('uyari', 'logo'),
+        banner: cozumele('uyari', 'banner'),
+    };
+}
+
+// Banner: özel banner ayarlıysa onu, değilse üretilen canvas kartını kullanır
+function uyariBannerParcalari(gorsel, uretilenKart, varsayilanAd) {
+    if (gorsel.banner.url) {
+        return {
+            url: gorsel.banner.url,
+            dosya: gorsel.banner.file
+                ? new AttachmentBuilder(gorsel.banner.file, { name: gorsel.banner.isim || varsayilanAd })
+                : null,
+        };
+    }
+    return {
+        url: `attachment://${varsayilanAd}`,
+        dosya: new AttachmentBuilder(uretilenKart, { name: varsayilanAd }),
+    };
+}
+
+function uyariLogoDosyasi(gorsel) {
+    if (!gorsel.logo.file) return null;
+    return new AttachmentBuilder(gorsel.logo.file, { name: gorsel.logo.isim || path.basename(gorsel.logo.file) });
+}
 
 // Uyarı verilerini saklamak için Map
 const userWarnings = new Map(); // userId -> totalWarnings
@@ -243,7 +273,10 @@ async function handleUyariVer(interaction) {
 
         // Uyarı kartı oluştur
         const warningCard = await makeWarningCard(member, warningAmount, newTotal);
-        const attachment = new AttachmentBuilder(warningCard, { name: 'warning.png' });
+        const gorsel = uyariGorselleri();
+        const bannerParca = uyariBannerParcalari(gorsel, warningCard, 'warning.png');
+        const logoDosya = uyariLogoDosyasi(gorsel);
+        const thumbUrl = gorsel.logo.url || interaction.guild.iconURL({ size: 256 });
 
         // Embed oluştur
         const embed = new EmbedBuilder()
@@ -251,9 +284,9 @@ async function handleUyariVer(interaction) {
                 name: `${member.user.username} - UYARI`,
                 iconURL: member.user.displayAvatarURL({ size: 256 })
             })
-            .setThumbnail((interaction.guild.iconURL({ size: 256 })))
+            .setThumbnail(thumbUrl)
             .setDescription(`<@${interaction.user.id}> *tarafından bir kullanıcıya sunucuda başarılı bir şekilde uyarı verildi.* \n\n **Ceza Türü** \`UYARI\` \n **Ceza ID** \`#${Date.now().toString().slice(-2)}\` \n **ᴄᴇᴢᴀ ᴀʟᴀɴ:** <@${targetUser.id}> \n **ᴄᴇᴢᴀ ᴠᴇʀᴇɴ:** <@${interaction.user.id}> \n **sᴇʙᴇᴘ:** ${reason} \n **ᴍɪᴋᴛᴀʀ:** ${warningAmount}x \n **Toplam** ${newTotal}x \n **ᴛᴀʀɪʜ:** <t:${Math.floor(Date.now() / 1000)}:F> (<t:${Math.floor(Date.now() / 1000)}:R>)\n`)
-            .setImage('attachment://warning.png')
+            .setImage(bannerParca.url)
             .setColor("#57f288")
             .setFooter({ text: config.footer.text, iconURL: interaction.guild.iconURL({ size: 256 }) });
 
@@ -269,12 +302,12 @@ async function handleUyariVer(interaction) {
                     `**Tarih:** ${trDate()}`
                 )
                 .setColor(0xff0000)
-                .setThumbnail(interaction.guild.iconURL({ size: 256 }))
+                .setThumbnail(thumbUrl)
                 .setFooter({ text: config.footer.text });
 
             await targetUser.send({
                 embeds: [dmEmbed],
-                files: [attachment]
+                files: [bannerParca.dosya, logoDosya].filter(Boolean)
             });
         } catch (error) {
             console.log('DM gönderilemedi:', error.message);
@@ -283,7 +316,7 @@ async function handleUyariVer(interaction) {
         // Komut kullanıcısına yanıt ver
         await interaction.reply({
             embeds: [embed],
-            files: [attachment]
+            files: [bannerParca.dosya, logoDosya].filter(Boolean)
         });
 
     } catch (error) {
@@ -344,7 +377,10 @@ async function handleUyariSil(interaction) {
 
         // Uyarı azalma kartı oluştur
         const decreaseCard = await makeWarningCard(member, removeAmount, newTotal, true);
-        const attachment = new AttachmentBuilder(decreaseCard, { name: 'warning-decrease.png' });
+        const gorsel = uyariGorselleri();
+        const bannerParca = uyariBannerParcalari(gorsel, decreaseCard, 'warning-decrease.png');
+        const logoDosya = uyariLogoDosyasi(gorsel);
+        const thumbUrl = gorsel.logo.url || interaction.guild.iconURL({ size: 256 });
 
         // Embed oluştur
         const embed = new EmbedBuilder()
@@ -352,9 +388,9 @@ async function handleUyariSil(interaction) {
                 name: `${member.user.username} - UYARI Azaldı`,
                 iconURL: (interaction.guild.iconURL({ size: 256 }))
             })
-            .setThumbnail(interaction.guild.iconURL({ size: 256 }))
+            .setThumbnail(thumbUrl)
             .setDescription(`<@${interaction.user.id}> *tarafından bir kullanıcıya sunucuda başarılı bir şekilde Uyarısı Azaldı.* \n\n **Ceza Türü** \`UYARI\` \n **CEZA Azalan:** <@${targetUser.id}> \n **CEZA Azaltan:** <@${interaction.user.id}> \n **sᴇʙᴇᴘ:** ${reason} \n **ᴍɪᴋᴛᴀʀ:** ${removeAmount}x \n **Toplam** ${newTotal}x \n **ᴛᴀʀɪʜ:** <t:${Math.floor(Date.now() / 1000)}:F> (<t:${Math.floor(Date.now() / 1000)}:R>)\n`)
-            .setImage('attachment://warning-decrease.png')
+            .setImage(bannerParca.url)
             .setColor("#57f288")
             .setFooter({ text: config.footer.text, iconURL: interaction.guild.iconURL({ size: 256 }) });
 
@@ -370,12 +406,12 @@ async function handleUyariSil(interaction) {
                     `**Tarih:** ${trDate()}`
                 )
                 .setColor(0x00ff00)
-                .setThumbnail(interaction.guild.iconURL({ size: 256 }))
+                .setThumbnail(thumbUrl)
                 .setFooter({ text: config.footer.text });
 
             await targetUser.send({
                 embeds: [dmEmbed],
-                files: [attachment]
+                files: [bannerParca.dosya, logoDosya].filter(Boolean)
             });
         } catch (error) {
             console.log('DM gönderilemedi:', error.message);
@@ -384,7 +420,7 @@ async function handleUyariSil(interaction) {
         // Komut kullanıcısına yanıt ver
         await interaction.reply({
             embeds: [embed],
-            files: [attachment]
+            files: [bannerParca.dosya, logoDosya].filter(Boolean)
         });
 
     } catch (error) {
@@ -433,6 +469,10 @@ async function handleUyariBilgi(interaction) {
             : 'Belirtilmemiş';
 
         // Embed oluştur (görseldeki gibi)
+        const gorsel = uyariGorselleri();
+        const logoDosya = uyariLogoDosyasi(gorsel);
+        const thumbUrl = gorsel.logo.url || interaction.guild.iconURL({ size: 256 });
+
         const embed = new EmbedBuilder()
             .setAuthor({
                 name: `${member.user.username}`,
@@ -456,13 +496,14 @@ async function handleUyariBilgi(interaction) {
                     inline: false
                 }
             )
-            .setThumbnail((interaction.guild.iconURL({ size: 256 })))
+            .setThumbnail(thumbUrl)
             .setColor('#1e1f22')
             .setFooter({ text: config.footer.text, iconURL: (interaction.guild.iconURL({ size: 256 })) })
             .setTimestamp();
 
         await interaction.reply({
             embeds: [embed],
+            files: logoDosya ? [logoDosya] : [],
             ephemeral: false
         });
 
