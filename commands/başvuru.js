@@ -45,9 +45,15 @@ function isOwner(interaction) {
 
 function isStaff(interaction) {
     if (isOwner(interaction)) return true;
-    const s = ayarlar.getGuild(interaction.guildId) || {};
-    if (s.yetkiliRoleId && interaction.member?.roles?.cache?.has(s.yetkiliRoleId)) return true;
+    const staffRolId = yetkiliRolId(interaction.guildId);
+    if (staffRolId && interaction.member?.roles?.cache?.has(staffRolId)) return true;
     return Boolean(interaction.member?.permissions?.has(PermissionFlagsBits.ManageGuild));
+}
+
+// Alım sorumlusu rolü: guild ayarı > config.basvuruYetkiliRoleId > config.ownerRoleId
+function yetkiliRolId(guildId) {
+    const s = ayarlar.getGuild(guildId) || {};
+    return s.yetkiliRoleId || config.basvuruYetkiliRoleId || config.ownerRoleId || null;
 }
 
 function kirp(metin, uzunluk) {
@@ -238,13 +244,12 @@ function buildPanelPayload(guild) {
 
 /* ---------------- Başvuru formu (ticket kanalı) ---------------- */
 function buildFormPayload(guild, adayId, opts = {}) {
-    const s = ayarlar.getGuild(guild.id) || {};
     const logo = resolveGorsel(guild.id, 'logo');
     const banner = resolveGorsel(guild.id, 'banner');
 
     const aday = `<@${adayId}>`;
-    const yetkiliRolId = s.yetkiliRoleId || config.ownerRoleId;
-    const yetkiliRol = yetkiliRolId ? `<@&${yetkiliRolId}>` : 'ʏᴇᴛᴋɪʟɪ';
+    const rolId = yetkiliRolId(guild.id);
+    const yetkiliRol = rolId ? `<@&${rolId}>` : 'ʏᴇᴛᴋɪʟɪ';
 
     const ayicuk = emojiFor(guild, 'kechi_ayicukkkk', '📋');
     const memberEmoji = emojiFor(guild, 'kechi_member', '👤');
@@ -395,7 +400,8 @@ async function createTicket(interaction) {
     const cleanUsername = user.username.replace(/[^a-zA-Z0-9_]/g, '').slice(0, 20) || 'user';
     const channelName = `┇${ticketNumber}┇${cleanUsername}`;
 
-    const s = ayarlar.getGuild(guild.id) || {};
+    await interaction.deferReply({ ephemeral: true });
+
     const permissionOverwrites = [
         {
             id: guild.roles.everyone.id,
@@ -412,9 +418,10 @@ async function createTicket(interaction) {
     ];
 
     // Alım sorumlusu rolü ticketı görebilsin
-    if (s.yetkiliRoleId) {
+    const staffRolId = yetkiliRolId(guild.id);
+    if (staffRolId) {
         permissionOverwrites.push({
-            id: s.yetkiliRoleId,
+            id: staffRolId,
             allow: [
                 PermissionFlagsBits.ViewChannel,
                 PermissionFlagsBits.SendMessages,
@@ -466,9 +473,8 @@ async function createTicket(interaction) {
     };
     saveTicketData(ticketsData);
 
-    await interaction.reply({
+    await interaction.editReply({
         content: `✅ Ticket kanalınız oluşturuldu: ${ticketChannel}`,
-        ephemeral: true,
     });
 }
 

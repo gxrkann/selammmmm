@@ -7,6 +7,7 @@
         "BURAYA_DISCORD_ID_YAZIN"
     ],
     "ownerRoleId": "BURAYA_BOSS_ROL_ID_YAZIN",
+    "basvuruYetkiliRoleId": "BURAYA_ALIM_SORUMLUSU_ROL_ID_YAZIN",
     "memberRoleId": "BURAYA_EKIP_ROL_ID_YAZIN",
     "ekipRolleri": [
         "BURAYA_EKIP_ROL_ID_YAZIN_1",
