@@ -16,7 +16,7 @@ Discord.js v14 ile geliştirilmiş, ekip yönetimi odaklı Discord botu.
 ### Mevcut Sistemler
 - `/aktiflik süre` — Butonlu aktiflik testi; süre bitince basmayan ekip üyelerinden rol otomatik çekilir (bot yeniden başlasa bile test kaldığı yerden devam eder)
 - `/ingame ...` — Redzone yoklaması; süre bitince roller geri alınır ve yoklama mesajı otomatik silinir (bot yeniden başlasa bile bitiş zamanı korunur)
-- `/başvuru kanal` — Ekip başvuru ticket sistemi
+- `/başvuru kanal:<#kanal> [alt_metin] [logo] [banner] [yetkili_rol] [kategori] [log_kanal]` — Başvuru panelini gönderir ve sunucuya özel ticket ayarlarını kaydeder. Panel başlığı ve sağ alt buton sunucu adı değişince otomatik güncellenir; ticket açılınca kanala başvuru formu (logo + banner + kabul/red/kapat butonları) gönderilir.
 - `/uyarı ...` — Uyarı verme/sorgulama sistemi (JSON kalıcı)
 - `/setup durum:AC|KAPA` — Log kanallarını kurar/siler
 

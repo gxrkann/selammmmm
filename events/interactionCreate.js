@@ -14,7 +14,10 @@ module.exports = {
                 || interaction.customId === 'aktiflik_cancel') {
                 return aktiflikCommand.handleButton(interaction);
             }
-            if (interaction.customId === 'basvuru_button') {
+            if (interaction.customId === 'basvuru_button'
+                || interaction.customId === 'basvuru_kabul'
+                || interaction.customId === 'basvuru_red'
+                || interaction.customId === 'basvuru_kapat') {
                 return başvuruCommand.handleButton(interaction);
             }
             if (interaction.customId.startsWith('etk_')) {
