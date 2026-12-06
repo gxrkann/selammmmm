@@ -217,7 +217,14 @@ function buildPanelPayload(guild) {
         ),
     );
 
-    // Alt satır: sol özel metin + sağ güncel sunucu adı (ikisi de disabled)
+    // Büyük banner görseli (butonun hemen altında)
+    if (banner.url) {
+        container.addMediaGalleryComponents(
+            new MediaGalleryBuilder().addItems({ media: { url: banner.url } }),
+        );
+    }
+
+    // Alt satır: sol özel metin + sağ güncel sunucu adı (ikisi de disabled) — en altında
     container.addActionRowComponents(
         new ActionRowBuilder().addComponents(
             new ButtonBuilder()
@@ -232,12 +239,6 @@ function buildPanelPayload(guild) {
                 .setDisabled(true),
         ),
     );
-
-    if (banner.url) {
-        container.addMediaGalleryComponents(
-            new MediaGalleryBuilder().addItems({ media: { url: banner.url } }),
-        );
-    }
 
     return { container, files: gorselDosyalari(logo, banner) };
 }
