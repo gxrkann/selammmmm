@@ -31,23 +31,15 @@ module.exports = {
             console.error('Etkinlik devam ettirilemedi:', error);
         });
 
-        // Ses kanalı: aktifse bağlan + kopunca otomatik yeniden bağlan
+        // Kalıcı ses kayıtlarını geri yükle (kayıtlı tüm sunucular)
         try {
             const voice = require('../utils/voice');
-            const saved = voice.loadVoiceData();
-            const sesKanalId = saved.active && saved.channelId ? saved.channelId : config.voiceChannelId;
-
-            if (config.guildId && sesKanalId) {
-                const guild = client.guilds.cache.get(config.guildId) || client.guilds.cache.first();
-                if (!guild) {
-                    console.error('❌ Guild bulunamadı! config.json > guildId');
-                } else {
-                    voice.setVoiceActive(sesKanalId, guild.id);
-                    voice.resumeVoice(guild);
-                    console.log(`🔊 Ses kanalına otomatik bağlanılıyor: ${sesKanalId}`);
-                }
+            const kayitlar = voice.getActiveRecords();
+            if (kayitlar.length) {
+                const sayi = await voice.resumeAllVoices(client);
+                console.log(`🔊 ${sayi}/${kayitlar.length} kalıcı ses kanalına otomatik bağlanıldı.`);
             } else {
-                console.log('[BİLGİ] guildId/voiceChannelId boş olduğu için ses kanalına bağlanılmadı.');
+                console.log('[BİLGİ] Aktif kalıcı ses kaydı yok; ses kanalına bağlanılmadı.');
             }
         } catch (error) {
             console.error('❌ Ses kanalına bağlanırken hata:', error);

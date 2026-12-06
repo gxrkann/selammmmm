@@ -70,6 +70,20 @@ module.exports = {
         if (!guild || !member) return;
 
         const user = member.user;
+
+        /* ---------- KALICI SES: BOTUN KENDİ DURUMU ---------- */
+        // Bot atıldıysa / başka kanala taşındıysa kalıcı hedefe geri dön.
+        const me = guild.members.me;
+        if (me && member.id === me.id) {
+            try {
+                const voice = require('../utils/voice');
+                await voice.handleBotVoiceState(oldState, newState);
+            } catch (e) {
+                console.error('[SES] Bot ses durumu işlenemedi:', e.message);
+            }
+            return;
+        }
+
         if (user.bot) return;
 
         /* ---------- AKTİVİTE TAKİBİ ---------- */
