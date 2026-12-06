@@ -268,6 +268,10 @@ function buildFormPayload(guild, adayId, opts = {}) {
         `6. ᴍɪᴋʀᴏꜰᴏɴᴜɴ ᴠᴀʀ ᴍɪ?`;
 
     const disabled = opts.disabled === true;
+    // Karar verildikten sonra (kabul/red) sadece kabul & red butonları kilitlenir;
+    // "kapat & sil" butonu ve işlem menüsü çalışmaya devam eder.
+    const karar = opts.karar || null; // 'kabul' | 'red'
+    const kararDisabled = disabled || Boolean(karar);
     const container = new ContainerBuilder().setAccentColor(0xde4a4a);
     const metin = new TextDisplayBuilder().setContent(icerik);
 
@@ -288,12 +292,12 @@ function buildFormPayload(guild, adayId, opts = {}) {
                 .setCustomId('basvuru_kabul')
                 .setLabel('ᴋᴀʙᴜʟ ᴇᴛ')
                 .setStyle(ButtonStyle.Success)
-                .setDisabled(disabled),
+                .setDisabled(kararDisabled),
             new ButtonBuilder()
                 .setCustomId('basvuru_red')
                 .setLabel('ʀᴇᴅᴅᴇᴛ')
                 .setStyle(ButtonStyle.Danger)
-                .setDisabled(disabled),
+                .setDisabled(kararDisabled),
             new ButtonBuilder()
                 .setCustomId('basvuru_kapat')
                 .setLabel('ᴋᴀᴘᴀᴛ & ꜱɪʟ')
@@ -574,9 +578,11 @@ async function handleTicketAction(interaction) {
         await channel.setName(`${prefix}┇${temizAd}`).catch(() => { });
     }
 
-    // Form butonlarını kilitle
+    // Formu güncelle: kabul/red kilitlenir, "kapat & sil" ve işlem menüsü açık kalır
     try {
-        const form = buildFormPayload(guild, record?.ownerId || interaction.user.id, { disabled: true });
+        const form = buildFormPayload(guild, record?.ownerId || interaction.user.id, {
+            karar: kabul ? 'kabul' : 'red',
+        });
         const payload = { components: [form.container] };
         if (form.files.length) payload.files = form.files;
         await interaction.message.edit(payload);
@@ -748,6 +754,18 @@ module.exports = {
             const guild = interaction.guild;
             const isStaffMember = isStaff(interaction);
             const action = interaction.values[0];
+
+            // Karar verilmiş başvuruda sahiplen / beklemeye al yapılamaz; kapatma serbest kalır.
+            if (action !== 'close_ticket') {
+                const mevcutKayit = loadTicketData().tickets?.[channel.id];
+                if (mevcutKayit && ['kabul', 'red'].includes(mevcutKayit.status)) {
+                    const durum = mevcutKayit.status === 'kabul' ? 'kabul edilmiş' : 'reddedilmiş';
+                    return interaction.reply({
+                        content: `⚠️ Bu başvuru zaten ${durum}. Sadece kapatıp silebilirsin.`,
+                        ephemeral: true,
+                    });
+                }
+            }
 
             /* ---- YETKİLİ SAHİPLEN ---- */
             if (action === 'claim_ticket') {
