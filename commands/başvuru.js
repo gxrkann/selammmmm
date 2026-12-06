@@ -406,6 +406,9 @@ async function createTicket(interaction) {
 
     await interaction.deferReply({ ephemeral: true });
 
+    // Kanalı yalnızca güvenli (herkes + başvuru sahibi) izinlerle oluştur.
+    // Alım sorumlusu rolü izni ayrıca ve hataya dayanıklı şekilde eklenir; böylece
+    // rol yoksa veya rol hiyerarşisi uygun değilse bile kanalın açılması engellenmez.
     const permissionOverwrites = [
         {
             id: guild.roles.everyone.id,
@@ -421,26 +424,28 @@ async function createTicket(interaction) {
         },
     ];
 
-    // Alım sorumlusu rolü ticketı görebilsin
-    const staffRolId = yetkiliRolId(guild.id);
-    if (staffRolId) {
-        permissionOverwrites.push({
-            id: staffRolId,
-            allow: [
-                PermissionFlagsBits.ViewChannel,
-                PermissionFlagsBits.SendMessages,
-                PermissionFlagsBits.ReadMessageHistory,
-                PermissionFlagsBits.ManageMessages,
-            ],
-        });
-    }
-
     const ticketChannel = await guild.channels.create({
         name: channelName,
         type: ChannelType.GuildText,
         parent: categoryId,
         permissionOverwrites,
     });
+
+    // Alım sorumlusu rolü ticketı görebilsin. Rol mevcut değilse ya da Discord
+    // hiyerarşi/izin nedeniyle reddederse sessizce yut; kanal oluşturmayı engelleme.
+    const staffRolId = yetkiliRolId(guild.id);
+    if (staffRolId) {
+        try {
+            await ticketChannel.permissionOverwrites.edit(staffRolId, {
+                ViewChannel: true,
+                SendMessages: true,
+                ReadMessageHistory: true,
+                ManageMessages: true,
+            });
+        } catch (e) {
+            console.warn(`[BAŞVURU] Alım sorumlusu rolü izni eklenemedi (${staffRolId}): ${e.message}`);
+        }
+    }
 
     // Başvuru formu (Components V2)
     const form = buildFormPayload(guild, user.id);
