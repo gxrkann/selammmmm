@@ -124,6 +124,7 @@ module.exports = {
         const basari = [];
         const engellenen = [];
         const hatali = [];
+        const hataKodlari = new Set();
 
         for (const member of hedefler) {
             try {
@@ -163,6 +164,8 @@ module.exports = {
                 });
                 basari.push(member.id);
             } catch (e) {
+                console.error(`[TOPLO_DM] ${member.id} DM hatası:`, e.code, e.message);
+                if (e.code) hataKodlari.add(e.code);
                 if (e.code === 50007) engellenen.push(member.id);
                 else hatali.push(member.id);
             }
@@ -178,6 +181,7 @@ module.exports = {
                 { name: '✅ Gönderildi', value: `\`${basari.length}\``, inline: true },
                 { name: '🚫 DM kapalı', value: `\`${engellenen.length}\``, inline: true },
                 { name: '❌ Hata', value: `\`${hatali.length}\``, inline: true },
+                { name: '📋 Hata kodları', value: hataKodlari.size ? `\`${[...hataKodlari].join(', ')}\`` : '—', inline: false },
             )
             .setFooter({ text: config.footer?.text || 'Gxrkan' })
             .setTimestamp();
